@@ -1,30 +1,51 @@
-import { ReactNode } from 'react';
-import classNames from 'classnames';
-import Link from 'next/link';
+import { Button, Tooltip, TooltipContent, TooltipTrigger } from '@umami/react-zen';
+import type { ComponentProps, ReactNode } from 'react';
+import Link from '@/components/common/Link';
 import { useLocale } from '@/components/hooks';
-import styles from './LinkButton.module.css';
 
-export interface LinkButtonProps {
+export interface LinkButtonProps extends ComponentProps<typeof Button> {
   href: string;
-  className?: string;
-  variant?: string;
+  target?: string;
   scroll?: boolean;
+  prefetch?: boolean;
+  asAnchor?: boolean;
+  tooltip?: ReactNode;
   children?: ReactNode;
 }
 
-export function LinkButton({ href, className, variant, scroll = true, children }: LinkButtonProps) {
+export function LinkButton({
+  href,
+  variant = 'outline',
+  scroll = true,
+  target,
+  prefetch,
+  children,
+  asAnchor,
+  tooltip,
+  ...props
+}: LinkButtonProps) {
   const { dir } = useLocale();
 
-  return (
-    <Link
-      className={classNames(styles.button, className, { [styles[variant]]: true })}
-      href={href}
-      dir={dir}
-      scroll={scroll}
-    >
+  const linkElement = asAnchor ? (
+    <a href={href} target={target}>
+      {children}
+    </a>
+  ) : (
+    <Link href={href} dir={dir} scroll={scroll} target={target} prefetch={prefetch}>
       {children}
     </Link>
   );
-}
 
-export default LinkButton;
+  const button = <Button {...props} variant={variant} render={linkElement} />;
+
+  if (!tooltip) {
+    return button;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
+  );
+}

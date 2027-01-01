@@ -1,32 +1,87 @@
-import { Button, Icon, PopupTrigger, Popup, Form, FormRow } from 'react-basics';
-import TimezoneSetting from '@/app/(main)/profile/TimezoneSetting';
-import DateRangeSetting from '@/app/(main)/profile/DateRangeSetting';
-import Icons from '@/components/icons';
-import { useMessages } from '@/components/hooks';
-import styles from './SettingsButton.module.css';
+import {
+  Button,
+  Icon,
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  Row,
+  Text,
+} from '@umami/react-zen';
+import type { ReactNode } from 'react';
+import { useConfig, useLoginQuery, useMessages, useNavigation } from '@/components/hooks';
+import {
+  BookText,
+  ExternalLink,
+  LifeBuoy,
+  LockKeyhole,
+  LogOut,
+  Settings,
+  UserCircle,
+} from '@/components/icons';
+import { DOCS_URL } from '@/lib/constants';
 
 export function SettingsButton() {
-  const { formatMessage, labels } = useMessages();
+  const { t, labels } = useMessages();
+  const { user } = useLoginQuery();
+  const { router } = useNavigation();
+  const { cloudMode } = useConfig();
+
+  const handleAction = (url: string) => {
+    if (cloudMode) {
+      if (url === '/docs') {
+        window.open(DOCS_URL, '_blank');
+      } else {
+        window.location.href = url;
+      }
+    } else {
+      router.push(url);
+    }
+  };
+
+  const renderItem = (url: string, icon: ReactNode, label: ReactNode, children?: ReactNode) => (
+    <MenuItem onSelect={() => handleAction(url)}>
+      <Row alignItems="center" gap>
+        <Icon>{icon}</Icon>
+        <Text>{label}</Text>
+        {children}
+      </Row>
+    </MenuItem>
+  );
 
   return (
-    <PopupTrigger>
-      <Button variant="quiet">
+    <Menu>
+      <MenuTrigger render={<Button data-test="button-profile" variant="ghost" autoFocus={false} />}>
         <Icon>
-          <Icons.Gear />
+          <UserCircle />
         </Icon>
-      </Button>
-      <Popup className={styles.popup} position="bottom" alignment="end">
-        <Form>
-          <FormRow label={formatMessage(labels.timezone)}>
-            <TimezoneSetting />
-          </FormRow>
-          <FormRow label={formatMessage(labels.defaultDateRange)}>
-            <DateRangeSetting />
-          </FormRow>
-        </Form>
-      </Popup>
-    </PopupTrigger>
+      </MenuTrigger>
+      <MenuContent side="bottom" align="end" style={{ width: 'auto' }}>
+        <MenuGroup>
+          <MenuGroupLabel>{user.username}</MenuGroupLabel>
+          <MenuSeparator />
+          {renderItem('/settings', <Settings />, t(labels.settings))}
+          {!cloudMode && user.isAdmin && renderItem('/admin', <LockKeyhole />, t(labels.admin))}
+          {cloudMode && (
+            <>
+              {renderItem(
+                '/docs',
+                <BookText />,
+                t(labels.documentation),
+                <Icon color="muted">
+                  <ExternalLink />
+                </Icon>,
+              )}
+              {renderItem('/settings/support', <LifeBuoy />, t(labels.support))}
+            </>
+          )}
+          <MenuSeparator />
+          {renderItem('/logout', <LogOut />, t(labels.logout))}
+        </MenuGroup>
+      </MenuContent>
+    </Menu>
   );
 }
-
-export default SettingsButton;

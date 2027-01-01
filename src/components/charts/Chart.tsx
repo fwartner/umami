@@ -1,161 +1,146 @@
-import { useState, useRef, useEffect, useMemo, ReactNode } from 'react';
-import { Loading } from 'react-basics';
-import classNames from 'classnames';
-import ChartJS, { LegendItem, ChartOptions } from 'chart.js/auto';
-import HoverTooltip from '@/components/common/HoverTooltip';
-import Legend from '@/components/metrics/Legend';
-import { DEFAULT_ANIMATION_DURATION } from '@/lib/constants';
-import styles from './Chart.module.css';
+import { Box, type BoxProps, Column, Row, Skeleton } from '@umami/react-zen';
+import type { MouseEvent, ReactNode } from 'react';
+import type { ChartAnnotation } from '@/components/charts/ChartAnnotationMarkers';
+import { Legend, type LegendItem } from '@/components/metrics/Legend';
 
-export interface ChartProps {
-  type?: 'bar' | 'bubble' | 'doughnut' | 'pie' | 'line' | 'polarArea' | 'radar' | 'scatter';
-  data?: object;
-  isLoading?: boolean;
-  animationDuration?: number;
-  updateMode?: string;
-  onCreate?: (chart: any) => void;
-  onUpdate?: (chart: any) => void;
-  onTooltip?: (model: any) => void;
-  className?: string;
-  chartOptions?: ChartOptions;
-  tooltip?: ReactNode;
+export type ChartPoint = { x: string | number; y: number | null; d?: string; r?: number };
+
+/** Whether a time series is drawn as bars or as a line, as the bars/lines toggle chooses. */
+export type ChartType = 'bar' | 'line';
+
+/** The look of a series drawn as bars or as a line, shared by every chart with the toggle. */
+export function getChartTypeStyle(chartType: ChartType): Partial<ChartDataset> {
+  return chartType === 'line'
+    ? { type: 'line', borderWidth: 2, tension: 0.3, pointRadius: 2, fill: true }
+    : { type: 'bar', borderWidth: 1, barPercentage: 0.9, categoryPercentage: 0.9 };
 }
 
+/** A data series. Bar and line charts plot `data` against the chart's time buckets or labels. */
+export interface ChartDataset {
+  label?: string;
+  type?: 'bar' | 'line';
+  data: (ChartPoint | number | null)[];
+  /** A color, or one color per data point (pie charts). */
+  backgroundColor?: string | string[];
+  borderColor?: string;
+  borderWidth?: number;
+  hoverBackgroundColor?: string;
+  hoverBorderColor?: string;
+  /** Series with a lower order are drawn on top. */
+  order?: number;
+  /** Dash pattern for a bar's border or a line, e.g. [4, 3]. */
+  borderDash?: number[];
+  /** Legend and tooltip color, for series whose fill is too faint to identify them. */
+  swatchColor?: string;
+  /** Line charts: curve the line through the points. */
+  tension?: number;
+  /** Line charts: point radius. */
+  pointRadius?: number;
+  /** Line charts: fill the area under the line with a fading gradient. */
+  fill?: boolean;
+  [key: string]: any;
+}
+
+export interface ChartData {
+  labels?: string[];
+  datasets: ChartDataset[];
+  /** Shows only the dataset with this label. */
+  focusLabel?: string;
+  [key: string]: any;
+}
+
+export interface ChartProps extends Omit<BoxProps, 'children'> {
+  chartData?: ChartData;
+  animationDuration?: number;
+  /** Datasets to hide, for a legend whose state is kept by the parent (see `onLegendClick`). */
+  hiddenLabels?: Set<string>;
+  onLegendClick?: (label: string, willBeHidden: boolean) => void;
+  legendActions?: ReactNode;
+  annotations?: ChartAnnotation[];
+  onAnnotationClick?: (annotations: ChartAnnotation[]) => void;
+  onAnnotationMoreClick?: (annotations: ChartAnnotation[]) => void;
+  /** Shows a placeholder in place of the plot, keeping the chart's size and legend. */
+  loading?: boolean;
+}
+
+export interface ChartFrameProps extends Omit<BoxProps, 'children'> {
+  legendItems?: LegendItem[];
+  onLegendItemClick?: (item: LegendItem, event: MouseEvent) => void;
+  legendActions?: ReactNode;
+  controls?: ReactNode;
+  /** Drawn over the plot, such as annotation markers. Hidden while loading. */
+  overlay?: ReactNode;
+  /** Shows a placeholder in place of the plot, keeping the chart's size and legend. */
+  loading?: boolean;
+  children: ReactNode;
+}
+
+/** The value of a data point, which is either a number or an `{ x, y }` point. */
+export function getPointValue(point: ChartPoint | number | null | undefined): number | null {
+  if (point === null || point === undefined) {
+    return null;
+  }
+
+  return typeof point === 'number' ? point : point.y;
+}
+
+/** A dataset's single color, for legends and tooltips. */
+export function getDatasetColor(dataset: ChartDataset) {
+  const background = Array.isArray(dataset.backgroundColor) ? undefined : dataset.backgroundColor;
+
+  return background || dataset.borderColor;
+}
+
+/**
+ * Lays out a chart with its legend below, and an overlay (such as annotation markers) over the
+ * plot. The chart itself (a Zen ChartContainer) is passed as children.
+ */
 export function Chart({
-  type,
-  data,
-  isLoading = false,
-  animationDuration = DEFAULT_ANIMATION_DURATION,
-  tooltip,
-  updateMode,
-  onCreate,
-  onUpdate,
-  onTooltip,
-  className,
-  chartOptions,
-}: ChartProps) {
-  const canvas = useRef(null);
-  const chart = useRef(null);
-  const [legendItems, setLegendItems] = useState([]);
-
-  const options = useMemo(() => {
-    return {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: {
-        duration: animationDuration,
-        resize: {
-          duration: 0,
-        },
-        active: {
-          duration: 0,
-        },
-      },
-      plugins: {
-        legend: {
-          display: false,
-        },
-        tooltip: {
-          enabled: false,
-          external: onTooltip,
-        },
-      },
-      ...chartOptions,
-    };
-  }, [chartOptions]);
-
-  const createChart = (data: any) => {
-    ChartJS.defaults.font.family = 'Inter';
-
-    chart.current = new ChartJS(canvas.current, {
-      type,
-      data,
-      options,
-    });
-
-    onCreate?.(chart.current);
-
-    setLegendItems(chart.current.legend.legendItems);
-  };
-
-  const updateChart = (data: any) => {
-    if (data.datasets) {
-      if (data.datasets.length === chart.current.data.datasets.length) {
-        chart.current.data.datasets.forEach((dataset: { data: any }, index: string | number) => {
-          if (data?.datasets[index]) {
-            dataset.data = data?.datasets[index]?.data;
-
-            if (chart.current.legend.legendItems[index]) {
-              chart.current.legend.legendItems[index].text = data.datasets[index]?.label;
-            }
-          }
-        });
-      } else {
-        chart.current.data.datasets = data.datasets;
-      }
-    }
-
-    if (data.focusLabel !== null) {
-      chart.current.data.datasets.forEach(ds => {
-        ds.hidden = data.focusLabel ? ds.label !== data.focusLabel : false;
-      });
-    }
-
-    chart.current.options = options;
-
-    // Allow config changes before update
-    onUpdate?.(chart.current);
-
-    chart.current.update(updateMode);
-
-    setLegendItems(chart.current.legend.legendItems);
-  };
-
-  const handleLegendClick = (item: LegendItem) => {
-    if (type === 'bar') {
-      const { datasetIndex } = item;
-      const meta = chart.current.getDatasetMeta(datasetIndex);
-
-      meta.hidden =
-        meta.hidden === null ? !chart.current.data.datasets[datasetIndex]?.hidden : null;
-    } else {
-      const { index } = item;
-      const meta = chart.current.getDatasetMeta(0);
-      const hidden = !!meta?.data?.[index]?.hidden;
-
-      meta.data[index].hidden = !hidden;
-      chart.current.legend.legendItems[index].hidden = !hidden;
-    }
-
-    chart.current.update(updateMode);
-
-    setLegendItems(chart.current.legend.legendItems);
-  };
-
-  useEffect(() => {
-    if (data) {
-      if (!chart.current) {
-        createChart(data);
-      } else {
-        updateChart(data);
-      }
-    }
-  }, [data, options]);
+  legendItems = [],
+  onLegendItemClick,
+  legendActions,
+  controls,
+  overlay,
+  loading,
+  children,
+  ...props
+}: ChartFrameProps) {
+  const legend = <Legend items={legendItems} onClick={onLegendItemClick} />;
 
   return (
-    <>
-      <div className={classNames(styles.chart, className)}>
-        {isLoading && <Loading position="page" icon="dots" />}
-        <canvas ref={canvas} />
-      </div>
-      <Legend items={legendItems} onClick={handleLegendClick} />
-      {tooltip && (
-        <HoverTooltip>
-          <div className={styles.tooltip}>{tooltip}</div>
-        </HoverTooltip>
+    <Column gap="4">
+      {controls && (
+        <Row justifyContent="end" alignItems="center" gap="2">
+          {controls}
+        </Row>
       )}
-    </>
+      <Column gap="6">
+        <Box {...props}>
+          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+            {loading ? (
+              <Skeleton data-test="chart-skeleton" style={{ width: '100%', height: '100%' }} />
+            ) : (
+              children
+            )}
+            {!loading && overlay}
+          </div>
+        </Box>
+        {legendActions ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr auto 1fr',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <div style={{ gridColumn: 2 }}>{legend}</div>
+            <div style={{ justifySelf: 'end' }}>{legendActions}</div>
+          </div>
+        ) : (
+          legend
+        )}
+      </Column>
+    </Column>
   );
 }
-
-export default Chart;

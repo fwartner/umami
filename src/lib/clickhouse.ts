@@ -1,21 +1,34 @@
-import { ClickHouseClient, createClient } from '@clickhouse/client';
+import { type ClickHouseClient, createClient } from '@clickhouse/client';
 import { formatInTimeZone } from 'date-fns-tz';
 import debug from 'debug';
 import { CLICKHOUSE } from '@/lib/db';
-import { getWebsite } from '@/queries';
-import { DEFAULT_PAGE_SIZE, OPERATORS } from './constants';
-import { maxDate } from './date';
-import { filtersToArray } from './params';
-import { PageParams, QueryFilters, QueryOptions } from './types';
+import { getEventSource, type RollupOptions } from './clickhouse-rollup';
+import { DEFAULT_PAGE_SIZE } from './constants';
+import { compileFilters, propertyFilters } from './sql-filters';
+import type { PropertyFilter, QueryFilters, QueryOptions } from './types';
+import { excludeBounceJoin } from './visit-sql';
 
 export const CLICKHOUSE_DATE_FORMATS = {
-  utc: '%Y-%m-%dT%H:%i:%SZ',
-  second: '%Y-%m-%d %H:%i:%S',
-  minute: '%Y-%m-%d %H:%i:00',
+  // %i is unsupported by ClickHouse before v23.4. %T and %R work on both
+  // older and newer versions while retaining the intended ISO time format.
+  utc: '%Y-%m-%dT%TZ',
+  second: '%Y-%m-%dT%T',
+  minute: '%Y-%m-%d %R:00',
   hour: '%Y-%m-%d %H:00:00',
   day: '%Y-%m-%d',
   month: '%Y-%m-01',
   year: '%Y-01-01',
+};
+
+// Always Z-suffixed so JS parses the already-shifted local value as an unambiguous
+// instant instead of re-interpreting it in the runtime's own timezone. Matches
+// Postgres's getDateSQL convention - see prisma.ts's DATE_FORMATS.
+const CLICKHOUSE_BUCKET_FORMATS = {
+  minute: '%Y-%m-%dT%R:00Z',
+  hour: '%Y-%m-%dT%H:00:00Z',
+  day: '%Y-%m-%dT00:00:00Z',
+  month: '%Y-%m-01T00:00:00Z',
+  year: '%Y-01-01T00:00:00Z',
 };
 
 const log = debug('umami:clickhouse');
@@ -24,6 +37,12 @@ let clickhouse: ClickHouseClient;
 const enabled = Boolean(process.env.CLICKHOUSE_URL);
 
 function getClient() {
+  const clickhouseUrl = process.env.CLICKHOUSE_URL;
+
+  if (!clickhouseUrl) {
+    throw new Error('CLICKHOUSE_URL is not set.');
+  }
+
   const {
     hostname,
     port,
@@ -31,7 +50,7 @@ function getClient() {
     protocol,
     username = 'default',
     password,
-  } = new URL(process.env.CLICKHOUSE_URL);
+  } = new URL(clickhouseUrl);
 
   const client = createClient({
     url: `${protocol}//${hostname}:${port}`,
@@ -41,7 +60,7 @@ function getClient() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
-    global[CLICKHOUSE] = client;
+    globalThis[CLICKHOUSE] = client;
   }
 
   log('Clickhouse initialized');
@@ -53,160 +72,92 @@ function getUTCString(date?: Date | string | number) {
   return formatInTimeZone(date || new Date(), 'UTC', 'yyyy-MM-dd HH:mm:ss');
 }
 
+// ClickHouse time zone names are case-sensitive: several callers default to the
+// lowercase "utc" that Postgres accepts but ClickHouse rejects. Intl accepts any
+// casing and returns the canonical IANA name.
+function normalizeTimezone(timezone?: string) {
+  if (!timezone) {
+    return timezone;
+  }
+
+  try {
+    return Intl.DateTimeFormat(undefined, { timeZone: timezone }).resolvedOptions().timeZone;
+  } catch {
+    return timezone;
+  }
+}
+
 function getDateStringSQL(data: any, unit: string = 'utc', timezone?: string) {
-  if (timezone) {
-    return `formatDateTime(${data}, '${CLICKHOUSE_DATE_FORMATS[unit]}', '${timezone}')`;
+  const tz = normalizeTimezone(timezone);
+
+  if (tz) {
+    return `formatDateTime(${data}, '${CLICKHOUSE_DATE_FORMATS[unit]}', '${tz}')`;
   }
 
   return `formatDateTime(${data}, '${CLICKHOUSE_DATE_FORMATS[unit]}')`;
 }
 
 function getDateSQL(field: string, unit: string, timezone?: string) {
-  if (timezone) {
-    return `toDateTime(date_trunc('${unit}', ${field}, '${timezone}'), '${timezone}')`;
+  const tz = normalizeTimezone(timezone);
+  const format = CLICKHOUSE_BUCKET_FORMATS[unit];
+
+  if (tz) {
+    return `formatDateTime(date_trunc('${unit}', ${field}, '${tz}'), '${format}', '${tz}')`;
   }
-  return `toDateTime(date_trunc('${unit}', ${field}))`;
+  return `formatDateTime(date_trunc('${unit}', ${field}), '${format}')`;
 }
 
-function getSearchSQL(column: string, param: string = 'search'): string {
-  return `and positionCaseInsensitive(${column}, {${param}:String}) > 0`;
-}
+function getCohortQuery(filterQuery?: string) {
+  if (filterQuery === undefined) return '';
 
-function mapFilter(column: string, operator: string, name: string, type: string = 'String') {
-  const value = `{${name}:${type}}`;
-
-  switch (operator) {
-    case OPERATORS.equals:
-      return `${column} = ${value}`;
-    case OPERATORS.notEquals:
-      return `${column} != ${value}`;
-    case OPERATORS.contains:
-      return `positionCaseInsensitive(${column}, ${value}) > 0`;
-    case OPERATORS.doesNotContain:
-      return `positionCaseInsensitive(${column}, ${value}) = 0`;
-    default:
-      return '';
-  }
-}
-
-function mapCohortFilter(column: string, operator: string, value: string) {
-  switch (operator) {
-    case OPERATORS.equals:
-      return `${column} = '${value}'`;
-    case OPERATORS.notEquals:
-      return `${column} != '${value}'`;
-    case OPERATORS.contains:
-      return `positionCaseInsensitive(${column}, '${value}') > 0`;
-    case OPERATORS.doesNotContain:
-      return `positionCaseInsensitive(${column}, '${value}') = 0`;
-    default:
-      return '';
-  }
-}
-
-function getFilterQuery(filters: QueryFilters = {}, options: QueryOptions = {}) {
-  const query = filtersToArray(filters, options).reduce((arr, { name, column, operator }) => {
-    if (column) {
-      arr.push(`and ${mapFilter(column, operator, name)}`);
-
-      if (name === 'referrer') {
-        arr.push(`and referrer_domain != hostname`);
-      }
-    }
-
-    return arr;
-  }, []);
-
-  return query.join('\n');
-}
-
-function getCohortQuery(websiteId: string, filters: QueryFilters = {}, options: QueryOptions = {}) {
-  const query = filtersToArray(filters, options).reduce(
-    (arr, { name, column, operator, value }) => {
-      if (column) {
-        arr.push(
-          `${arr.length === 0 ? 'where' : 'and'} ${mapCohortFilter(column, operator, value)}`,
-        );
-
-        if (name === 'referrer') {
-          arr.push(`and referrer_domain != hostname`);
-        }
-      }
-
-      return arr;
-    },
-    [],
-  );
-
-  if (query.length > 0) {
-    // add website and date range filters
-    query.push(`and website_id = '${websiteId}'`);
-    query.push(
-      `and created_at between parseDateTimeBestEffort('${filters.startDate}') and parseDateTimeBestEffort('${filters.endDate}')`,
-    );
-
-    return `join
-    (select distinct session_id
-    from website_event
-    ${query.join('\n')}) cohort
-    on cohort.session_id = website_event.session_id
+  return `join (
+      select distinct session_id as cohort_session_id
+      from website_event
+      where website_id = {websiteId:UUID}
+      and created_at between {cohort_startDate:DateTime64} and {cohort_endDate:DateTime64}
+      ${filterQuery}
+    ) as cohort
+      on cohort.cohort_session_id = website_event.session_id
     `;
-  }
-
-  return '';
 }
 
-function getDateQuery(filters: QueryFilters = {}) {
-  const { startDate, endDate, timezone } = filters;
-
-  if (startDate) {
-    if (endDate) {
-      if (timezone) {
-        return `and created_at between toTimezone({startDate:DateTime64},{timezone:String}) and toTimezone({endDate:DateTime64},{timezone:String})`;
-      }
-      return `and created_at between {startDate:DateTime64} and {endDate:DateTime64}`;
-    } else {
-      if (timezone) {
-        return `and created_at >= toTimezone({startDate:DateTime64},{timezone:String})`;
-      }
-      return `and created_at >= {startDate:DateTime64}`;
-    }
-  }
-
-  return '';
-}
-
-function getFilterParams(filters: QueryFilters = {}) {
-  return filtersToArray(filters).reduce((obj, { name, value }) => {
-    if (name && value !== undefined) {
-      obj[name] = value;
-    }
-
-    return obj;
-  }, {});
-}
-
-async function parseFilters(websiteId: string, filters: QueryFilters = {}, options?: QueryOptions) {
-  const website = await getWebsite(websiteId);
-
+function parseFilters(filters: Record<string, any>, options?: QueryOptions & RollupOptions) {
+  if (filters.timezone) filters = { ...filters, timezone: normalizeTimezone(filters.timezone) };
+  const { filterQuery, queryParams, dateQuery, cohortFilterQuery } = compileFilters(
+    'clickhouse',
+    filters,
+    options,
+  );
+  const cohortQuery = getCohortQuery(cohortFilterQuery);
+  const source = getEventSource(filters, options, !!(filterQuery || cohortQuery));
   return {
-    filterQuery: getFilterQuery(filters, options),
-    dateQuery: getDateQuery(filters),
-    params: {
-      ...getFilterParams(filters),
-      websiteId,
-      startDate: maxDate(filters.startDate, new Date(website?.resetAt)),
-    },
-    cohortQuery: getCohortQuery(websiteId, filters?.cohort),
+    useRawEvents: source === 'website_event',
+    filterQuery,
+    queryParams,
+    dateQuery,
+    cohortQuery,
+    excludeBounceQuery:
+      filters.excludeBounce === true
+        ? excludeBounceJoin(source === 'website_event' ? 'clickhouse' : 'hourly', dateQuery)
+        : '',
   };
 }
 
-async function pagedQuery(
-  query: string,
-  queryParams: { [key: string]: any },
-  pageParams: PageParams = {},
+function getPropertyFilterQuery(
+  filters?: PropertyFilter[],
+  type?: 'event' | 'session',
+  timezone?: string,
 ) {
-  const { page = 1, pageSize, orderBy, sortDescending = false } = pageParams;
+  return propertyFilters('clickhouse', filters, type, timezone);
+}
+
+async function pagedRawQuery(
+  query: string,
+  queryParams: Record<string, any>,
+  filters: QueryFilters,
+  name?: string,
+) {
+  const { page = 1, pageSize, orderBy, sortDescending = false, search } = filters;
   const size = +pageSize || DEFAULT_PAGE_SIZE;
   const offset = +size * (+page - 1);
   const direction = sortDescending ? 'desc' : 'asc';
@@ -218,22 +169,32 @@ async function pagedQuery(
     .filter(n => n)
     .join('\n');
 
-  const count = await rawQuery(`select count(*) as num from (${query}) t`, queryParams).then(
-    res => res[0].num,
-  );
+  const { maxResults } = filters;
+  const countQuery = maxResults
+    ? `select count(*) as num from (select 1 from (${query}) t limit ${+maxResults}) t2`
+    : `select count(*) as num from (${query}) t`;
 
-  const data = await rawQuery(`${query}${statements}`, queryParams);
+  const count = await rawQuery(countQuery, queryParams).then(res => res[0].num);
+  const data = await rawQuery(`${query}${statements}`, queryParams, name);
 
-  return { data, count, page: +page, pageSize: size, orderBy };
+  return {
+    data,
+    count,
+    page: +page,
+    pageSize: size,
+    orderBy,
+    search,
+    isCapped: !!maxResults && +count >= +maxResults,
+  };
 }
 
 async function rawQuery<T = unknown>(
   query: string,
   params: Record<string, unknown> = {},
+  name?: string,
 ): Promise<T> {
   if (process.env.LOG_QUERY) {
-    log('QUERY:\n', query);
-    log('PARAMETERS:\n', params);
+    log({ query, params, name });
   }
 
   await connect();
@@ -271,7 +232,7 @@ async function findFirst(data: any[]) {
 
 async function connect() {
   if (enabled && !clickhouse) {
-    clickhouse = process.env.CLICKHOUSE_URL && (global[CLICKHOUSE] || getClient());
+    clickhouse = globalThis[CLICKHOUSE] || getClient();
   }
 
   return clickhouse;
@@ -284,11 +245,10 @@ export default {
   connect,
   getDateStringSQL,
   getDateSQL,
-  getSearchSQL,
-  getFilterQuery,
+  getPropertyFilterQuery,
   getUTCString,
   parseFilters,
-  pagedQuery,
+  pagedRawQuery,
   findUnique,
   findFirst,
   rawQuery,

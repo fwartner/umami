@@ -1,9 +1,19 @@
-import { useMemo } from 'react';
-import BarChart, { BarChartProps } from '@/components/charts/BarChart';
-import { useLocale, useTheme, useMessages } from '@/components/hooks';
+import { useCallback, useMemo } from 'react';
+import { BarChart, type BarChartProps } from '@/components/charts/BarChart';
+import type { ChartType } from '@/components/charts/Chart';
+import {
+  useChartType,
+  useLocale,
+  useMessages,
+  useThemeColors,
+  useTimezone,
+} from '@/components/hooks';
 import { renderDateLabels } from '@/lib/charts';
+import { DATE_FORMATS, formatDate, generateTimeSeries, minDate as getMinDate } from '@/lib/date';
 
-export interface PagepageviewsChartProps extends BarChartProps {
+export type { ChartType } from '@/components/charts/Chart';
+
+export interface PageviewsChartProps extends BarChartProps {
   data: {
     pageviews: any[];
     sessions: any[];
@@ -13,39 +23,60 @@ export interface PagepageviewsChartProps extends BarChartProps {
     };
   };
   unit: string;
-  isLoading?: boolean;
-  isAllTime?: boolean;
+  chartType?: ChartType;
 }
 
-export function PagepageviewsChart({
+export function PageviewsChart({
   data,
   unit,
-  isLoading,
-  isAllTime,
+  minDate,
+  maxDate,
+  chartType,
+  showChartToggle,
   ...props
-}: PagepageviewsChartProps) {
-  const { formatMessage, labels } = useMessages();
-  const { colors } = useTheme();
-  const { locale } = useLocale();
+}: PageviewsChartProps) {
+  const { t, labels } = useMessages();
+  const { locale, dateLocale } = useLocale();
+  const { fromUtc } = useTimezone();
+  const { colors } = useThemeColors();
+  const [savedChartType] = useChartType();
+  const showToggle = showChartToggle ?? chartType === undefined;
+  const activeChartType: ChartType = chartType ?? (showToggle ? savedChartType : 'bar');
 
-  const chartData = useMemo(() => {
-    if (!data) {
-      return {};
-    }
+  const chartData: any = useMemo(() => {
+    if (!data) return;
+
+    const isLine = activeChartType === 'line';
+    const cutoff =
+      isLine && maxDate
+        ? formatDate(getMinDate(fromUtc(new Date()), maxDate), DATE_FORMATS[unit], dateLocale)
+        : null;
+
+    const toSeries = (series: any[]) => {
+      const points = generateTimeSeries(series, minDate, maxDate, unit, dateLocale);
+
+      if (!isLine) {
+        return points;
+      }
+
+      return points.map(point => ({
+        ...point,
+        y: point.y ?? (!cutoff || point.x <= cutoff ? 0 : null),
+      }));
+    };
 
     return {
+      __id: Date.now(),
       datasets: [
         {
-          label: formatMessage(labels.visitors),
-          data: data.sessions,
-          borderWidth: 1,
+          label: t(labels.visitors),
+          data: toSeries(data.sessions),
           ...colors.chart.visitors,
           order: 3,
         },
         {
-          label: formatMessage(labels.views),
-          data: data.pageviews,
-          borderWidth: 1,
+          label: t(labels.views),
+          data: toSeries(data.pageviews),
           ...colors.chart.views,
           order: 4,
         },
@@ -53,8 +84,14 @@ export function PagepageviewsChart({
           ? [
               {
                 type: 'line',
-                label: `${formatMessage(labels.views)} (${formatMessage(labels.previous)})`,
-                data: data.compare.pageviews,
+                label: `${t(labels.views)} (${t(labels.previous)})`,
+                data: generateTimeSeries(
+                  data.compare.pageviews,
+                  minDate,
+                  maxDate,
+                  unit,
+                  dateLocale,
+                ),
                 borderWidth: 2,
                 backgroundColor: '#8601B0',
                 borderColor: '#8601B0',
@@ -62,8 +99,8 @@ export function PagepageviewsChart({
               },
               {
                 type: 'line',
-                label: `${formatMessage(labels.visitors)} (${formatMessage(labels.previous)})`,
-                data: data.compare.sessions,
+                label: `${t(labels.visitors)} (${t(labels.previous)})`,
+                data: generateTimeSeries(data.compare.sessions, minDate, maxDate, unit, dateLocale),
                 borderWidth: 2,
                 backgroundColor: '#f15bb5',
                 borderColor: '#f15bb5',
@@ -73,18 +110,21 @@ export function PagepageviewsChart({
           : []),
       ],
     };
-  }, [data, locale]);
+  }, [data, locale, dateLocale, minDate, maxDate, unit, activeChartType, colors, fromUtc]);
+
+  const renderXLabel = useCallback(renderDateLabels(unit, locale), [unit, locale]);
 
   return (
     <BarChart
       {...props}
-      data={chartData}
+      chartData={chartData}
+      chartType={activeChartType}
+      showChartToggle={showToggle}
       unit={unit}
-      isLoading={isLoading}
-      isAllTime={isAllTime}
-      renderXLabel={renderDateLabels(unit, locale)}
+      minDate={minDate}
+      maxDate={maxDate}
+      renderXLabel={renderXLabel}
+      height="400px"
     />
   );
 }
-
-export default PagepageviewsChart;

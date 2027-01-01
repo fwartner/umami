@@ -1,66 +1,71 @@
-import { useRef } from 'react';
 import {
-  Text,
-  Icon,
-  CalendarMonthSelect,
-  CalendarYearSelect,
-  Button,
-  PopupTrigger,
-  Popup,
-} from 'react-basics';
-import { startOfMonth, endOfMonth } from 'date-fns';
-import Icons from '@/components/icons';
+  Row,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@umami/react-zen';
 import { useLocale } from '@/components/hooks';
 import { formatDate } from '@/lib/date';
-import styles from './MonthSelect.module.css';
 
 export function MonthSelect({ date = new Date(), onChange }) {
-  const { locale, dateLocale } = useLocale();
-  const month = formatDate(date, 'MMMM', locale);
+  const { locale } = useLocale();
+  const month = date.getMonth();
   const year = date.getFullYear();
-  const ref = useRef();
+  const currentYear = new Date().getFullYear();
 
-  const handleChange = (close: () => void, date: Date) => {
-    onChange(`range:${startOfMonth(date).getTime()}:${endOfMonth(date).getTime()}`);
-    close();
+  const months = [...Array(12)].map((_, i) => ({
+    value: i,
+    label: formatDate(new Date(year, i, 1), 'MMMM', locale),
+  }));
+  const years = [...Array(10)].map((_, i) => ({
+    value: currentYear - i,
+    label: String(currentYear - i),
+  }));
+
+  const handleMonthChange = (month: number) => {
+    const d = new Date(date);
+    d.setMonth(month);
+    onChange?.(d);
+  };
+  const handleYearChange = (year: number) => {
+    const d = new Date(date);
+    d.setFullYear(year);
+    onChange?.(d);
   };
 
   return (
-    <>
-      <div ref={ref} className={styles.container}>
-        <PopupTrigger>
-          <Button className={styles.input} variant="quiet">
-            <Text>{month}</Text>
-            <Icon size="sm">
-              <Icons.ChevronDown />
-            </Icon>
-          </Button>
-          <Popup className={styles.popup} alignment="start">
-            {close => (
-              <CalendarMonthSelect
-                date={date}
-                locale={dateLocale}
-                onSelect={handleChange.bind(null, close)}
-              />
-            )}
-          </Popup>
-        </PopupTrigger>
-        <PopupTrigger>
-          <Button className={styles.input} variant="quiet">
-            <Text>{year}</Text>
-            <Icon size="sm">
-              <Icons.ChevronDown />
-            </Icon>
-          </Button>
-          <Popup className={styles.popup} alignment="start">
-            {(close: any) => (
-              <CalendarYearSelect date={date} onSelect={handleChange.bind(null, close)} />
-            )}
-          </Popup>
-        </PopupTrigger>
-      </div>
-    </>
+    <Row gap>
+      <Select items={months} value={month} onValueChange={value => handleMonthChange(value)}>
+        <SelectTrigger style={{ width: '100%' }}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {months.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select items={years} value={year} onValueChange={value => handleYearChange(value)}>
+        <SelectTrigger style={{ width: '100%' }}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {years.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </Row>
   );
 }
-
-export default MonthSelect;

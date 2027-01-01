@@ -1,143 +1,135 @@
-import { Dropdown, Item } from 'react-basics';
-import classNames from 'classnames';
-import { useDateRange, useMessages, useNavigation, useSticky } from '@/components/hooks';
-import WebsiteDateFilter from '@/components/input/WebsiteDateFilter';
-import MetricCard from '@/components/metrics/MetricCard';
-import MetricsBar from '@/components/metrics/MetricsBar';
-import { formatShortTime, formatLongNumber } from '@/lib/format';
-import useWebsiteStats from '@/components/hooks/queries/useWebsiteStats';
-import useStore, { setWebsiteDateCompare } from '@/store/websites';
-import WebsiteFilterButton from './WebsiteFilterButton';
-import { ExportButton } from '@/components/input/ExportButton';
-import styles from './WebsiteMetricsBar.module.css';
+import { ErrorMessage } from '@/components/common/ErrorMessage';
+import { useDateRange, useMessages, useTimezone } from '@/components/hooks';
+import { useWebsiteStatsQuery } from '@/components/hooks/queries/useWebsiteStatsQuery';
+import { MetricCard } from '@/components/metrics/MetricCard';
+import { MetricsBar } from '@/components/metrics/MetricsBar';
+import { formatLongNumber, formatShortTime } from '@/lib/format';
+
+export type WebsiteMetricId = 'visitors' | 'visits' | 'pageviews' | 'bounceRate' | 'visitDuration';
+
+interface WebsiteMetric {
+  id: WebsiteMetricId;
+  label: string;
+  value: number;
+  prev?: number;
+  change: number;
+  formatValue: (n: number) => string;
+  reverseColors?: boolean;
+}
 
 export function WebsiteMetricsBar({
   websiteId,
-  sticky,
-  showChange = false,
-  compareMode = false,
-  showFilter = false,
+  compareMode,
+  selectedMetric,
+  onMetricClick,
 }: {
   websiteId: string;
-  sticky?: boolean;
   showChange?: boolean;
   compareMode?: boolean;
-  showFilter?: boolean;
+  /** Highlights this metric's card. */
+  selectedMetric?: WebsiteMetricId;
+  /** Makes the cards selectable, e.g. to choose which metric a chart shows. */
+  onMetricClick?: (id: WebsiteMetricId) => void;
 }) {
-  const { dateRange } = useDateRange(websiteId);
-  const { formatMessage, labels } = useMessages();
-  const dateCompare = useStore(state => state[websiteId]?.dateCompare);
-  const { ref, isSticky } = useSticky({ enabled: sticky });
-  const { data, isLoading, isFetched, error } = useWebsiteStats(
+  const { timezone } = useTimezone();
+  const { isAllTime, dateCompare, hasComparison } = useDateRange({ timezone });
+  const { t, labels } = useMessages();
+  const { data, isLoading, isFetching, error } = useWebsiteStatsQuery({
     websiteId,
-    compareMode && dateCompare,
-  );
-  const {
-    query: { view },
-  } = useNavigation();
-  const isAllTime = dateRange.value === 'all';
+    compare: compareMode ? dateCompare?.compare : undefined,
+  });
 
-  const { pageviews, visitors, visits, bounces, totaltime } = data || {};
+  const { pageviews, visitors, visits, bounces, totaltime, comparison } = data || {};
 
-  const metrics = data
+  const metrics: WebsiteMetric[] | null = data
     ? [
         {
-          ...pageviews,
-          label: formatMessage(labels.views),
-          change: pageviews.value - pageviews.prev,
+          id: 'visitors',
+          value: visitors,
+          label: t(labels.visitors),
+          change: visitors - comparison.visitors,
           formatValue: formatLongNumber,
         },
         {
-          ...visits,
-          label: formatMessage(labels.visits),
-          change: visits.value - visits.prev,
+          id: 'visits',
+          value: visits,
+          label: t(labels.visits),
+          change: visits - comparison.visits,
           formatValue: formatLongNumber,
         },
         {
-          ...visitors,
-          label: formatMessage(labels.visitors),
-          change: visitors.value - visitors.prev,
+          id: 'pageviews',
+          value: pageviews,
+          label: t(labels.views),
+          change: pageviews - comparison.pageviews,
           formatValue: formatLongNumber,
         },
         {
-          label: formatMessage(labels.bounceRate),
-          value: (Math.min(visits.value, bounces.value) / visits.value) * 100,
-          prev: (Math.min(visits.prev, bounces.prev) / visits.prev) * 100,
+          id: 'bounceRate',
+          label: t(labels.bounceRate),
+          value: (Math.min(visits, bounces) / visits) * 100,
+          prev: (Math.min(comparison.visits, comparison.bounces) / comparison.visits) * 100,
           change:
-            (Math.min(visits.value, bounces.value) / visits.value) * 100 -
-            (Math.min(visits.prev, bounces.prev) / visits.prev) * 100,
-          formatValue: n => Math.round(+n) + '%',
+            (Math.min(visits, bounces) / visits) * 100 -
+            (Math.min(comparison.visits, comparison.bounces) / comparison.visits) * 100,
+          formatValue: n => `${Math.round(+n)}%`,
           reverseColors: true,
         },
         {
-          label: formatMessage(labels.visitDuration),
-          value: totaltime.value / visits.value,
-          prev: totaltime.prev / visits.prev,
-          change: totaltime.value / visits.value - totaltime.prev / visits.prev,
+          id: 'visitDuration',
+          label: t(labels.visitDuration),
+          value: totaltime / visits,
+          prev: comparison.totaltime / comparison.visits,
+          change: totaltime / visits - comparison.totaltime / comparison.visits,
           formatValue: n =>
             `${+n < 0 ? '-' : ''}${formatShortTime(Math.abs(~~n), ['m', 's'], ' ')}`,
         },
       ]
-    : [];
+    : null;
 
-  const items = [
-    { label: formatMessage(labels.previousPeriod), value: 'prev' },
-    { label: formatMessage(labels.previousYear), value: 'yoy' },
-  ];
+  const isPending = isLoading || isFetching;
+
+  if (error && !isPending) {
+    return <ErrorMessage />;
+  }
+
+  if (!isPending && !metrics) {
+    return null;
+  }
+
+  // While loading, show the same cards with placeholders so the bar keeps its size.
+  const cards: Partial<WebsiteMetric>[] =
+    !isPending && metrics
+      ? metrics
+      : (
+          [
+            ['visitors', t(labels.visitors)],
+            ['visits', t(labels.visits)],
+            ['pageviews', t(labels.views)],
+            ['bounceRate', t(labels.bounceRate)],
+            ['visitDuration', t(labels.visitDuration)],
+          ] as const
+        ).map(([id, label]) => ({ id, label }));
 
   return (
-    <div
-      ref={ref}
-      className={classNames(styles.container, {
-        [styles.sticky]: sticky,
-        [styles.isSticky]: sticky && isSticky,
+    <MetricsBar aria-busy={isPending}>
+      {cards.map(({ id, label, value, prev, change, formatValue, reverseColors }) => {
+        return (
+          <MetricCard
+            key={label}
+            value={value}
+            previousValue={prev}
+            label={label}
+            change={change}
+            formatValue={formatValue}
+            reverseColors={reverseColors}
+            showChange={!isAllTime && hasComparison}
+            loading={isPending}
+            onClick={onMetricClick ? () => onMetricClick(id) : undefined}
+            selected={!!onMetricClick && selectedMetric === id}
+          />
+        );
       })}
-    >
-      <div>
-        <MetricsBar isLoading={isLoading} isFetched={isFetched} error={error}>
-          {metrics.map(({ label, value, prev, change, formatValue, reverseColors }) => {
-            return (
-              <MetricCard
-                key={label}
-                value={value}
-                previousValue={prev}
-                label={label}
-                change={change}
-                formatValue={formatValue}
-                reverseColors={reverseColors}
-                showChange={!isAllTime && (compareMode || showChange)}
-                showPrevious={!isAllTime && compareMode}
-              />
-            );
-          })}
-        </MetricsBar>
-      </div>
-      <div className={styles.actions}>
-        <div>
-          {showFilter && <WebsiteFilterButton websiteId={websiteId} />}
-          {!view && <ExportButton websiteId={websiteId} />}
-        </div>
-        <WebsiteDateFilter websiteId={websiteId} showAllTime={!compareMode} />
-        {compareMode && (
-          <div className={styles.vs}>
-            <b>VS</b>
-            <Dropdown
-              className={styles.dropdown}
-              items={items}
-              value={dateCompare || 'prev'}
-              renderValue={value => items.find(i => i.value === value)?.label}
-              alignment="end"
-              onChange={(value: any) => setWebsiteDateCompare(websiteId, value)}
-            >
-              {items.map(({ label, value }) => (
-                <Item key={value}>{label}</Item>
-              ))}
-            </Dropdown>
-          </div>
-        )}
-      </div>
-    </div>
+    </MetricsBar>
   );
 }
-
-export default WebsiteMetricsBar;

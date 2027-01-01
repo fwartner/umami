@@ -1,52 +1,216 @@
-import { GridColumn, GridTable } from 'react-basics';
-import { useSessionDataProperties, useSessionDataValues, useMessages } from '@/components/hooks';
+'use client';
+import {
+  Column,
+  DataColumn,
+  DataTable,
+  Grid,
+  Row,
+  SearchInput,
+  Tabs,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+  Text,
+} from '@umami/react-zen';
+import { useCallback, useMemo, useState } from 'react';
+import { ComboBox } from '@/components/common/ComboBox';
+import { Empty } from '@/components/common/Empty';
 import { LoadingPanel } from '@/components/common/LoadingPanel';
-import PieChart from '@/components/charts/PieChart';
-import { useState } from 'react';
-import { CHART_COLORS } from '@/lib/constants';
-import styles from './SessionProperties.module.css';
+import { InputsSkeleton, TableSkeleton } from '@/components/common/LoadingSkeletons';
+import { Panel } from '@/components/common/Panel';
+import {
+  useMessages,
+  useNavigation,
+  useSessionDataPropertiesQuery,
+  useShare,
+} from '@/components/hooks';
+import { ChartPie, Sheet } from '@/components/icons';
+import { DATA_TYPE, DATA_TYPES } from '@/lib/constants';
+import { addSessionProperty } from '@/lib/filter-set';
+import { formatLongNumber } from '@/lib/format';
+import { allowShareFilter } from '@/lib/share';
+import { SessionPropertyBreakdown } from '../session-data/SessionPropertyBreakdown';
+import { SessionPropertyValues } from '../session-data/SessionPropertyValues';
+import propertyStyles from '../session-data/SessionPropertyValues.module.css';
+
+interface SessionPropertyField {
+  propertyName: string;
+  dataType: number;
+  total: number;
+}
 
 export function SessionProperties({ websiteId }: { websiteId: string }) {
   const [propertyName, setPropertyName] = useState('');
-  const { formatMessage, labels } = useMessages();
-  const { data, isLoading, isFetched, error } = useSessionDataProperties(websiteId);
-  const { data: values } = useSessionDataValues(websiteId, propertyName);
-  const chartData =
-    propertyName && values
-      ? {
-          labels: values.map(({ value }) => value),
-          datasets: [
-            {
-              data: values.map(({ total }) => total),
-              backgroundColor: CHART_COLORS,
-              borderWidth: 0,
-            },
-          ],
-        }
-      : null;
+  const [tab, setTab] = useState<'values' | 'breakdown'>('values');
+  const [search, setSearch] = useState('');
+  const { t, labels, messages } = useMessages();
+  const { router, updateParams, query } = useNavigation();
+  const share = useShare();
+  const canFilter = allowShareFilter(share?.parameters);
+
+  const { data, isLoading, isFetching, error } = useSessionDataPropertiesQuery(websiteId);
+
+  const properties = useMemo<SessionPropertyField[]>(() => {
+    if (!data) return [];
+    const seen = new Set<string>();
+
+    return data
+      .filter((field: SessionPropertyField) => {
+        if (seen.has(field.propertyName)) return false;
+        seen.add(field.propertyName);
+        return true;
+      })
+      .map((field: SessionPropertyField) => ({
+        propertyName: field.propertyName,
+        dataType: field.dataType,
+        total: Number(field.total ?? 0),
+      }));
+  }, [data]);
+
+  const selectedProperty = useMemo(
+    () => properties.find(field => field.propertyName === propertyName),
+    [properties, propertyName],
+  );
+
+  const filteredProperties = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return properties;
+    return properties.filter(field => field.propertyName.toLowerCase().includes(term));
+  }, [properties, search]);
+
+  const handleSelectValue = useCallback(
+    (value: string) => {
+      if (!canFilter || !selectedProperty || selectedProperty.dataType === DATA_TYPE.date) {
+        return;
+      }
+
+      const patch = addSessionProperty(query, selectedProperty, value);
+      if (patch) router.push(updateParams(patch));
+    },
+    [canFilter, selectedProperty, query, router, updateParams],
+  );
 
   return (
-    <LoadingPanel isLoading={isLoading} isFetched={isFetched} data={data} error={error}>
-      <div className={styles.container}>
-        <GridTable data={data} cardMode={false} className={styles.table}>
-          <GridColumn name="propertyName" label={formatMessage(labels.property)}>
-            {row => (
-              <div className={styles.link} onClick={() => setPropertyName(row.propertyName)}>
-                {row.propertyName}
-              </div>
-            )}
-          </GridColumn>
-          <GridColumn name="total" label={formatMessage(labels.count)} alignment="end" />
-        </GridTable>
-        {propertyName && (
-          <div className={styles.chart}>
-            <div className={styles.title}>{propertyName}</div>
-            <PieChart key={propertyName} type="doughnut" data={chartData} />
-          </div>
+    <LoadingPanel
+      isLoading={isLoading}
+      isFetching={isFetching}
+      data={data}
+      error={error}
+      minHeight="300px"
+      renderEmpty={() => (
+        <Panel height="300px">
+          <Empty />
+        </Panel>
+      )}
+      renderLoading={() => (
+        <Column gap="4">
+          <InputsSkeleton count={1} />
+          <TableSkeleton columns={3} rows={8} />
+        </Column>
+      )}
+    >
+      <Column gap="4" minWidth="0">
+        {data && (
+          <Grid
+            columns={{ base: '1fr', md: 'repeat(auto-fill, minmax(300px, 1fr))' }}
+            gap
+            width="100%"
+            style={{ minWidth: 0 }}
+          >
+            <ComboBox
+              label={t(labels.property)}
+              items={properties.map(field => field.propertyName)}
+              inputValue={propertyName}
+              onInputValueChange={setPropertyName}
+              showClear
+            />
+          </Grid>
         )}
-      </div>
+        {!selectedProperty ? (
+          properties.length === 0 ? (
+            <Panel height="300px">
+              <Empty />
+            </Panel>
+          ) : (
+            <Column gap="4" minWidth="0">
+              {properties.length > 10 && (
+                <div style={{ width: '100%', maxWidth: 280 }}>
+                  <SearchInput
+                    value={search}
+                    onSearch={setSearch}
+                    delay={0}
+                    placeholder={t(labels.search)}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              )}
+              <DataTable
+                data={filteredProperties.map(field => ({ ...field, id: field.propertyName }))}
+                pageSize={20}
+                emptyState={t(messages.noDataAvailable)}
+              >
+                <DataColumn id="propertyName" label={t(labels.property)} width="minmax(180px, 2fr)">
+                  {(row: SessionPropertyField) => (
+                    <Row overflow="hidden" minWidth="0">
+                      <button
+                        type="button"
+                        onClick={() => setPropertyName(row.propertyName)}
+                        title={row.propertyName}
+                        className={propertyStyles.value}
+                      >
+                        {row.propertyName}
+                      </button>
+                    </Row>
+                  )}
+                </DataColumn>
+                <DataColumn id="dataType" label={t(labels.type)} width="120px">
+                  {(row: SessionPropertyField) => (
+                    <Text color="muted">{DATA_TYPES[row.dataType] ?? ''}</Text>
+                  )}
+                </DataColumn>
+                <DataColumn id="total" label={t(labels.visitors)} align="end" width="120px">
+                  {(row: SessionPropertyField) => formatLongNumber(row.total)}
+                </DataColumn>
+              </DataTable>
+            </Column>
+          )
+        ) : (
+          <Tabs
+            value={tab}
+            onValueChange={value => setTab(String(value) as 'values' | 'breakdown')}
+            style={{ minWidth: 0, width: '100%' }}
+          >
+            <TabsList>
+              <TabsTab value="values">
+                <ChartPie />
+                {t(labels.values)}
+              </TabsTab>
+              <TabsTab value="breakdown">
+                <Sheet />
+                {t(labels.breakdown)}
+              </TabsTab>
+            </TabsList>
+            <TabsPanel value="values" style={{ minWidth: 0, width: '100%' }}>
+              <SessionPropertyValues
+                key={selectedProperty.propertyName}
+                websiteId={websiteId}
+                propertyName={selectedProperty.propertyName}
+                dataType={selectedProperty.dataType}
+                onSelectValue={canFilter ? handleSelectValue : undefined}
+              />
+            </TabsPanel>
+            <TabsPanel value="breakdown" style={{ minWidth: 0, width: '100%' }}>
+              <SessionPropertyBreakdown
+                key={selectedProperty.propertyName}
+                websiteId={websiteId}
+                propertyName={selectedProperty.propertyName}
+                dataType={selectedProperty.dataType}
+                onSelectValue={canFilter ? handleSelectValue : undefined}
+              />
+            </TabsPanel>
+          </Tabs>
+        )}
+      </Column>
     </LoadingPanel>
   );
 }
-
-export default SessionProperties;

@@ -1,35 +1,35 @@
-import { z } from 'zod';
-import { canCreateTeamWebsite, canCreateWebsite } from '@/lib/auth';
-import { json, unauthorized } from '@/lib/response';
+import { ENTITY_TYPE } from '@/lib/constants';
 import { uuid } from '@/lib/crypto';
-import { parseRequest } from '@/lib/request';
-import { createWebsite, getUserWebsites } from '@/queries';
-import { pagingParams } from '@/lib/schema';
+import { isEntityIdInUse } from '@/lib/entity';
+import { isWebsiteLimitReached } from '@/lib/load';
+import { getQueryFilters, parseRequest } from '@/lib/request';
+import { badRequest, json, unauthorized } from '@/lib/response';
+import { DEFAULT_SHARE_SECTIONS } from '@/lib/share-sections';
+import { canCreateTeamWebsite, canCreateWebsite } from '@/permissions';
+import { createShare, createWebsite } from '@/queries/prisma';
+import { getAllUserWebsitesIncludingTeamAccess, getUserWebsites } from '@/queries/prisma/website';
+import { createWebsiteRequestSchema, listWebsitesQuerySchema } from './request-schema';
 
 export async function GET(request: Request) {
-  const schema = z.object({ ...pagingParams });
-
-  const { auth, query, error } = await parseRequest(request, schema);
+  const { auth, query, error } = await parseRequest(request, listWebsitesQuerySchema);
 
   if (error) {
     return error();
   }
 
-  const websites = await getUserWebsites(auth.user.id, query);
+  const userId = auth.user.id;
 
-  return json(websites);
+  const filters = await getQueryFilters(query);
+
+  if (query.includeTeams) {
+    return json(await getAllUserWebsitesIncludingTeamAccess(userId, filters));
+  }
+
+  return json(await getUserWebsites(userId, filters));
 }
 
 export async function POST(request: Request) {
-  const schema = z.object({
-    name: z.string().max(100),
-    domain: z.string().max(500),
-    shareId: z.string().max(50).nullable().optional(),
-    teamId: z.string().nullable().optional(),
-    id: z.string().uuid().nullable().optional(),
-  });
-
-  const { auth, body, error } = await parseRequest(request, schema);
+  const { auth, body, error } = await parseRequest(request, createWebsiteRequestSchema);
 
   if (error) {
     return error();
@@ -37,8 +37,21 @@ export async function POST(request: Request) {
 
   const { id, name, domain, shareId, teamId } = body;
 
-  if ((teamId && !(await canCreateTeamWebsite(auth, teamId))) || !(await canCreateWebsite(auth))) {
+  if (await isWebsiteLimitReached(auth.user.id, teamId)) {
+    return unauthorized({ message: 'Website limit reached.' });
+  }
+
+  const canCreate = teamId
+    ? await canCreateTeamWebsite(auth, teamId)
+    : await canCreateWebsite(auth);
+
+  if (!canCreate) {
     return unauthorized();
+  }
+
+  // Ids share one namespace with every entity and user; see isEntityIdInUse.
+  if (id && (await isEntityIdInUse(id))) {
+    return badRequest({ message: 'ID already in use.' });
   }
 
   const data: any = {
@@ -46,7 +59,6 @@ export async function POST(request: Request) {
     createdBy: auth.user.id,
     name,
     domain,
-    shareId,
     teamId,
   };
 
@@ -56,5 +68,19 @@ export async function POST(request: Request) {
 
   const website = await createWebsite(data);
 
-  return json(website);
+  const share = shareId
+    ? await createShare({
+        id: uuid(),
+        entityId: website.id,
+        shareType: ENTITY_TYPE.website,
+        name: website.name,
+        slug: shareId,
+        parameters: DEFAULT_SHARE_SECTIONS,
+      })
+    : null;
+
+  return json({
+    ...website,
+    shareId: share?.slug ?? null,
+  });
 }

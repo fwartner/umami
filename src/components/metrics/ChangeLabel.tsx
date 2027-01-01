@@ -1,46 +1,31 @@
-import classNames from 'classnames';
-import { Icon, Icons } from 'react-basics';
-import { ReactNode } from 'react';
-import styles from './ChangeLabel.module.css';
+import { Badge } from '@umami/react-zen';
+import type { ComponentProps, ReactNode } from 'react';
+import { ArrowDown, ArrowUp } from '@/components/icons';
 
 export function ChangeLabel({
   value,
-  size,
-  title,
   reverseColors,
   className,
   children,
+  ...props
 }: {
   value: number;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
-  title?: string;
   reverseColors?: boolean;
-  showPercentage?: boolean;
-  className?: string;
   children?: ReactNode;
-}) {
-  const positive = value >= 0;
-  const negative = value < 0;
-  const neutral = value === 0 || isNaN(value);
-  const good = reverseColors ? negative : positive;
+} & Omit<ComponentProps<typeof Badge>, 'children' | 'variant'>) {
+  const neutral = value === 0 || Number.isNaN(value);
+  const positive = value > 0;
+  const good = reverseColors ? !positive : positive;
 
   return (
-    <div
-      className={classNames(styles.label, className, {
-        [styles.positive]: good,
-        [styles.negative]: !good,
-        [styles.neutral]: neutral,
-      })}
-      title={title}
+    <Badge
+      {...props}
+      variant={neutral || good ? 'secondary' : 'destructive'}
+      className={[!neutral && good && 'badge-success', className].filter(Boolean).join(' ')}
     >
-      {!neutral && (
-        <Icon rotate={positive ? -90 : 90} size={size}>
-          <Icons.ArrowRight />
-        </Icon>
-      )}
-      {children || value}
-    </div>
+      {!neutral &&
+        (positive ? <ArrowUp data-icon="inline-start" /> : <ArrowDown data-icon="inline-start" />)}
+      {children ?? value}
+    </Badge>
   );
 }
-
-export default ChangeLabel;

@@ -1,13 +1,20 @@
 import { z } from 'zod';
-import { unauthorized, json, badRequest } from '@/lib/response';
-import { canAddUserToTeam, canViewTeam } from '@/lib/auth';
-import { parseRequest } from '@/lib/request';
-import { pagingParams, roleParam } from '@/lib/schema';
-import { createTeamUser, getTeamUser, getTeamUsers } from '@/queries';
+import { getTeamMemberCapacity } from '@/lib/load';
+import { getQueryFilters, parseRequest } from '@/lib/request';
+import { badRequest, json, unauthorized } from '@/lib/response';
+import { pagingParams, searchParams, teamRoleParam } from '@/lib/schema';
+import { canUpdateTeam, canViewTeam } from '@/permissions';
+import {
+  createTeamUser,
+  getTeamUsers,
+  TeamMemberLimitError,
+  TeamMembershipExistsError,
+} from '@/queries/prisma';
 
 export async function GET(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
   const schema = z.object({
     ...pagingParams,
+    ...searchParams,
   });
 
   const { auth, query, error } = await parseRequest(request, schema);
@@ -19,8 +26,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
   const { teamId } = await params;
 
   if (!(await canViewTeam(auth, teamId))) {
-    return unauthorized('You must be the owner of this team.');
+    return unauthorized({ message: 'You must be a member of this team.' });
   }
+
+  const filters = await getQueryFilters(query);
 
   const users = await getTeamUsers(
     {
@@ -38,8 +47,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
           },
         },
       },
+      orderBy: {
+        createdAt: 'asc',
+      },
     },
-    query,
+    filters,
   );
 
   return json(users);
@@ -47,8 +59,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ team
 
 export async function POST(request: Request, { params }: { params: Promise<{ teamId: string }> }) {
   const schema = z.object({
-    userId: z.string().uuid(),
-    role: roleParam,
+    userId: z.uuid(),
+    role: teamRoleParam,
   });
 
   const { auth, body, error } = await parseRequest(request, schema);
@@ -59,19 +71,31 @@ export async function POST(request: Request, { params }: { params: Promise<{ tea
 
   const { teamId } = await params;
 
-  if (!(await canAddUserToTeam(auth))) {
-    return unauthorized();
+  if (!(await canUpdateTeam(auth, teamId))) {
+    return unauthorized({ message: 'You must be the owner/manager of this team.' });
+  }
+
+  const capacity = auth.user.isAdmin ? null : await getTeamMemberCapacity(teamId);
+
+  if (capacity?.full) {
+    return unauthorized({ message: 'Team member limit reached.' });
   }
 
   const { userId, role } = body;
 
-  const teamUser = await getTeamUser(teamId, userId);
+  try {
+    const users = await createTeamUser(userId, teamId, role, capacity?.limit);
 
-  if (teamUser) {
-    return badRequest('User is already a member of the Team.');
+    return json(users);
+  } catch (e: unknown) {
+    if (e instanceof TeamMemberLimitError) {
+      return unauthorized({ message: e.message });
+    }
+
+    if (e instanceof TeamMembershipExistsError) {
+      return badRequest({ message: 'User is already a member of the Team.' });
+    }
+
+    throw e;
   }
-
-  const users = await createTeamUser(userId, teamId, role);
-
-  return json(users);
 }

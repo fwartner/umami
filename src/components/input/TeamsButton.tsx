@@ -1,71 +1,97 @@
-import { Key } from 'react';
-import { Text, Icon, Button, Popup, Menu, Item, PopupTrigger, Flexbox } from 'react-basics';
-import classNames from 'classnames';
-import Icons from '@/components/icons';
-import { useLogin, useMessages, useTeams, useTeamUrl } from '@/components/hooks';
-import styles from './TeamsButton.module.css';
+import {
+  Button,
+  Icon,
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+  Row,
+  Text,
+} from '@umami/react-zen';
+import styles from '@/app/(main)/TopNav.module.css';
+import { IconLabel } from '@/components/common/IconLabel';
+import { useConfig, useLoginQuery, useMessages, useNavigation } from '@/components/hooks';
+import { ArrowRight, ChevronDown, User, Users } from '@/components/icons';
+import { LAST_TEAM_CONFIG } from '@/lib/constants';
+import { removeUserConfig } from '@/store/user-config';
 
-export function TeamsButton({
-  className,
-  showText = true,
-  onChange,
-}: {
-  className?: string;
-  showText?: boolean;
-  onChange?: (value: string) => void;
-}) {
-  const { user } = useLogin();
-  const { formatMessage, labels } = useMessages();
-  const { result } = useTeams(user.id);
-  const { teamId } = useTeamUrl();
-  const team = result?.data?.find(({ id }) => id === teamId);
+export function TeamsButton() {
+  const { user } = useLoginQuery();
+  const { t, labels } = useMessages();
+  const { teamId, router } = useNavigation();
+  const { settingsEnabled } = useConfig();
+  const team = user?.teams?.find(({ id }) => id === teamId);
+  const selectedKey = teamId || 'user';
+  const label = teamId ? team?.name : user.username;
 
-  const handleSelect = (close: () => void, id: Key) => {
-    onChange?.((id !== user.id ? id : '') as string);
-    close();
+  const cloudMode = !!process.env.cloudMode;
+
+  const handleNavigate = (url: string, external = cloudMode) => {
+    if (external) {
+      window.location.href = `${process.env.cloudUrl}${url}`;
+    } else {
+      router.push(url);
+    }
   };
 
-  if (!result?.count) {
-    return null;
-  }
+  const handleUserSelect = () => {
+    removeUserConfig(LAST_TEAM_CONFIG);
+    if (cloudMode) {
+      window.location.href = '/';
+    } else {
+      router.push('/');
+    }
+  };
 
   return (
-    <PopupTrigger>
-      <Button className={classNames(styles.button, className)} variant="quiet">
-        <Icon>{teamId ? <Icons.Users /> : <Icons.User />}</Icon>
-        {showText && <Text>{teamId ? team?.name : user.username}</Text>}
-        <Icon>
-          <Icons.ChevronDown />
-        </Icon>
-      </Button>
-      <Popup alignment="end">
-        {(close: () => void) => (
-          <Menu className={styles.menu} variant="popup" onSelect={handleSelect.bind(null, close)}>
-            <div className={styles.heading}>{formatMessage(labels.myAccount)}</div>
-            <Item key={user.id} className={classNames({ [styles.selected]: !teamId })}>
-              <Flexbox gap={10} alignItems="center">
-                <Icon>
-                  <Icons.User />
-                </Icon>
-                <Text>{user.username}</Text>
-              </Flexbox>
-            </Item>
-            <div className={styles.heading}>{formatMessage(labels.team)}</div>
-            {result?.data?.map(({ id, name }) => (
-              <Item key={id} className={classNames({ [styles.selected]: id === teamId })}>
-                <Flexbox gap={10} alignItems="center">
-                  <Icon>
-                    <Icons.Users />
-                  </Icon>
-                  <Text>{name}</Text>
-                </Flexbox>
-              </Item>
+    <Menu>
+      <MenuTrigger render={<Button variant="ghost" size="sm" className={styles.team} />}>
+        <Icon style={{ flexShrink: 0 }}>{teamId ? <Users /> : <User />}</Icon>
+        <Text truncate>{label}</Text>
+        <ChevronDown className={styles.chevron} />
+      </MenuTrigger>
+      <MenuContent style={{ width: 'auto', minWidth: 300 }}>
+        <MenuGroup>
+          <MenuGroupLabel>{t(labels.myAccount)}</MenuGroupLabel>
+          <MenuRadioGroup value={selectedKey} onValueChange={handleUserSelect}>
+            <MenuRadioItem value="user" closeOnSelect>
+              <IconLabel icon={<User />} label={user.username} />
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>{t(labels.teams)}</MenuGroupLabel>
+          <MenuRadioGroup value={selectedKey} onValueChange={id => handleNavigate(`/teams/${id}`)}>
+            {user?.teams?.map(({ id, name, billingStatus }) => (
+              <MenuRadioItem
+                key={id}
+                value={id}
+                closeOnSelect
+                style={billingStatus === 'past_due' ? { opacity: 0.5 } : undefined}
+              >
+                <IconLabel icon={<Users />}>
+                  <Text wrap="nowrap">{name}</Text>
+                </IconLabel>
+              </MenuRadioItem>
             ))}
-          </Menu>
-        )}
-      </Popup>
-    </PopupTrigger>
+          </MenuRadioGroup>
+          <MenuSeparator />
+          <MenuItem onSelect={() => handleNavigate('/settings/teams', !settingsEnabled)}>
+            <Row alignItems="center" justifyContent="flex-end" gap="2" width="100%">
+              <Text>Manage teams</Text>
+              <Icon>
+                <ArrowRight />
+              </Icon>
+            </Row>
+          </MenuItem>
+        </MenuGroup>
+      </MenuContent>
+    </Menu>
   );
 }
-
-export default TeamsButton;

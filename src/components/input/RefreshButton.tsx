@@ -1,8 +1,7 @@
-import { LoadingButton, Icon, TooltipPopup } from 'react-basics';
+import { Button, Icon, Tooltip, TooltipContent, TooltipTrigger } from '@umami/react-zen';
+import { useDateRange, useMessages } from '@/components/hooks';
+import { RefreshCw } from '@/components/icons';
 import { setWebsiteDateRange } from '@/store/websites';
-import { useDateRange } from '@/components/hooks';
-import Icons from '@/components/icons';
-import { useMessages } from '@/components/hooks';
 
 export function RefreshButton({
   websiteId,
@@ -11,8 +10,8 @@ export function RefreshButton({
   websiteId: string;
   isLoading?: boolean;
 }) {
-  const { formatMessage, labels } = useMessages();
-  const { dateRange } = useDateRange(websiteId);
+  const { t, labels } = useMessages();
+  const { dateRange } = useDateRange();
 
   function handleClick() {
     if (!isLoading && dateRange) {
@@ -21,14 +20,15 @@ export function RefreshButton({
   }
 
   return (
-    <TooltipPopup label={formatMessage(labels.refresh)}>
-      <LoadingButton isLoading={isLoading} onClick={handleClick}>
+    <Tooltip>
+      <TooltipTrigger
+        render={<Button variant="outline" loading={isLoading} onClick={handleClick} />}
+      >
         <Icon>
-          <Icons.Refresh />
+          <RefreshCw />
         </Icon>
-      </LoadingButton>
-    </TooltipPopup>
+      </TooltipTrigger>
+      <TooltipContent>{t(labels.refresh)}</TooltipContent>
+    </Tooltip>
   );
 }
-
-export default RefreshButton;

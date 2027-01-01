@@ -1,17 +1,13 @@
-import { useEffect, useCallback, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Button } from 'react-basics';
-import { setItem } from '@/lib/storage';
-import useStore, { checkVersion } from '@/store/version';
-import { REPO_URL, VERSION_CHECK } from '@/lib/constants';
+import { Alert, AlertTitle, Button, Column, Row } from '@umami/react-zen';
+import { useCallback, useEffect, useState } from 'react';
 import { useMessages } from '@/components/hooks';
-import { usePathname } from 'next/navigation';
-import styles from './UpdateNotice.module.css';
+import { REPO_URL, VERSION_CHECK } from '@/lib/constants';
+import { setUserConfig } from '@/store/user-config';
+import { checkVersion, useVersion } from '@/store/version';
 
 export function UpdateNotice({ user, config }) {
-  const { formatMessage, labels, messages } = useMessages();
-  const { latest, checked, hasUpdate, releaseUrl } = useStore();
-  const pathname = usePathname();
+  const { t, labels, messages } = useMessages();
+  const { latest, checked, hasUpdate, releaseUrl } = useVersion();
   const [dismissed, setDismissed] = useState(checked);
 
   const allowUpdate =
@@ -19,12 +15,11 @@ export function UpdateNotice({ user, config }) {
     user?.isAdmin &&
     !config?.updatesDisabled &&
     !config?.privateMode &&
-    !pathname.includes('/share/') &&
     !process.env.cloudMode &&
     !dismissed;
 
   const updateCheck = useCallback(() => {
-    setItem(VERSION_CHECK, { version: latest, time: Date.now() });
+    setUserConfig(VERSION_CHECK, { version: latest, time: Date.now() });
   }, [latest]);
 
   function handleViewClick() {
@@ -48,20 +43,33 @@ export function UpdateNotice({ user, config }) {
     return null;
   }
 
-  return createPortal(
-    <div className={styles.notice}>
-      <div className={styles.message}>
-        {formatMessage(messages.newVersionAvailable, { version: `v${latest}` })}
-      </div>
-      <div className={styles.buttons}>
-        <Button variant="primary" onClick={handleViewClick}>
-          {formatMessage(labels.viewDetails)}
-        </Button>
-        <Button onClick={handleDismissClick}>{formatMessage(labels.dismiss)}</Button>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <Column
+      justifyContent="center"
+      alignItems="center"
+      position="fixed"
+      top="10px"
+      width="100%"
+      zIndex={40}
+      pointerEvents="none"
+    >
+      <Row width="600px" pointerEvents="auto">
+        <Alert
+          style={{
+            padding: 'var(--space-4) var(--space-5)',
+            boxShadow: 'var(--shadow-lg)',
+            width: '100%',
+          }}
+        >
+          <AlertTitle>{t(messages.newVersionAvailable, { version: `v${latest}` })}</AlertTitle>
+          <Row gap="3" paddingTop="2">
+            <Button onClick={handleViewClick}>{t(labels.viewDetails)}</Button>
+            <Button variant="outline" onClick={handleDismissClick}>
+              {t(labels.dismiss)}
+            </Button>
+          </Row>
+        </Alert>
+      </Row>
+    </Column>
   );
 }
-
-export default UpdateNotice;

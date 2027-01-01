@@ -1,26 +1,51 @@
-import { Prisma, TeamUser } from '@prisma/client';
+import { Prisma, type TeamUser } from '@/generated/prisma/client';
 import { uuid } from '@/lib/crypto';
 import prisma from '@/lib/prisma';
-import { PageResult, PageParams } from '@/lib/types';
+import type { PageResult, QueryFilters } from '@/lib/types';
+
 import TeamUserFindManyArgs = Prisma.TeamUserFindManyArgs;
 
-export async function findTeamUser(criteria: Prisma.TeamUserFindUniqueArgs): Promise<TeamUser> {
+const MAX_RETRIES = 3;
+
+export class TeamMemberLimitError extends Error {
+  constructor() {
+    super('Team member limit reached.');
+    this.name = 'TeamMemberLimitError';
+  }
+}
+
+export class TeamMembershipExistsError extends Error {
+  constructor(message = 'User is already a team member.') {
+    super(message);
+    this.name = 'TeamMembershipExistsError';
+  }
+}
+
+export type TeamUserListItem = TeamUser & {
+  user?: {
+    id: string;
+    username: string;
+  };
+};
+
+export async function findTeamUser(criteria: Prisma.TeamUserFindUniqueArgs) {
   return prisma.client.teamUser.findUnique(criteria);
 }
 
-export async function getTeamUser(teamId: string, userId: string): Promise<TeamUser> {
+export async function getTeamUser(teamId: string, userId: string) {
   return prisma.client.teamUser.findFirst({
     where: {
       teamId,
       userId,
+      team: { deletedAt: null },
     },
   });
 }
 
 export async function getTeamUsers(
   criteria: TeamUserFindManyArgs,
-  filters?: PageParams,
-): Promise<PageResult<TeamUser[]>> {
+  filters?: QueryFilters,
+): Promise<PageResult<TeamUserListItem[]>> {
   const { search } = filters;
 
   const where: Prisma.TeamUserWhereInput = {
@@ -38,25 +63,68 @@ export async function getTeamUsers(
   );
 }
 
-export async function createTeamUser(
-  userId: string,
-  teamId: string,
-  role: string,
-): Promise<TeamUser> {
-  return prisma.client.teamUser.create({
-    data: {
-      id: uuid(),
-      userId,
+export async function getTeamUserCount(teamId: string, tx?: Prisma.TransactionClient) {
+  return (tx ?? prisma.client).teamUser.count({
+    where: {
       teamId,
-      role,
+      user: {
+        deletedAt: null,
+      },
     },
   });
 }
 
-export async function updateTeamUser(
-  teamUserId: string,
-  data: Prisma.TeamUserUpdateInput,
+export async function createTeamUser(
+  userId: string,
+  teamId: string,
+  role: string,
+  memberLimit = 0,
 ): Promise<TeamUser> {
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      return await prisma.transaction(
+        async (tx: Prisma.TransactionClient): Promise<TeamUser> => {
+          // Read the whole team's count on every serializable attempt, including retries.
+          if (memberLimit && (await getTeamUserCount(teamId, tx)) >= memberLimit) {
+            throw new TeamMemberLimitError();
+          }
+
+          const existing = await tx.teamUser.findFirst({
+            where: {
+              teamId,
+              userId,
+              team: { deletedAt: null },
+            },
+          });
+
+          if (existing) {
+            throw new TeamMembershipExistsError();
+          }
+
+          return tx.teamUser.create({
+            data: {
+              id: uuid(),
+              userId,
+              teamId,
+              role,
+            },
+          });
+        },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    } catch (error: unknown) {
+      if ((error as { code?: string })?.code === 'P2034' && attempt < MAX_RETRIES) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+}
+
+export async function updateTeamUser(teamUserId: string, data: Prisma.TeamUserUpdateInput) {
   return prisma.client.teamUser.update({
     where: {
       id: teamUserId,
@@ -65,7 +133,7 @@ export async function updateTeamUser(
   });
 }
 
-export async function deleteTeamUser(teamId: string, userId: string): Promise<Prisma.BatchPayload> {
+export async function deleteTeamUser(teamId: string, userId: string) {
   return prisma.client.teamUser.deleteMany({
     where: {
       teamId,

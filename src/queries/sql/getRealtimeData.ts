@@ -1,4 +1,7 @@
-import { getPageviewStats, getRealtimeActivity, getSessionStats } from '@/queries';
+import type { QueryFilters, RealtimeActivity, RealtimeData, RealtimeEvent } from '@/lib/types';
+import { getRealtimeActivity } from '@/queries/sql/getRealtimeActivity';
+import { getPageviewStats } from '@/queries/sql/pageviews/getPageviewStats';
+import { getSessionStats } from '@/queries/sql/sessions/getSessionStats';
 
 function increment(data: object, key: string) {
   if (key) {
@@ -12,28 +15,27 @@ function increment(data: object, key: string) {
 
 export async function getRealtimeData(
   websiteId: string,
-  criteria: { startDate: Date; timezone: string },
-) {
-  const { startDate, timezone } = criteria;
-  const filters = { startDate, endDate: new Date(), unit: 'minute', timezone };
+  filters: QueryFilters,
+): Promise<RealtimeData> {
   const [activity, pageviews, sessions] = await Promise.all([
     getRealtimeActivity(websiteId, filters),
     getPageviewStats(websiteId, filters),
-    getSessionStats(websiteId, filters),
+    getSessionStats(websiteId, filters, true),
   ]);
 
+  // The distinct total has no time bucket (null in Postgres, empty string in ClickHouse).
+  const total = sessions.find(({ x }) => !x);
   const uniques = new Set();
 
   const { countries, urls, referrers, events } = activity.reverse().reduce(
     (
-      obj: { countries: any; urls: any; referrers: any; events: any },
-      event: {
-        sessionId: string;
-        urlPath: string;
-        referrerDomain: string;
-        country: string;
-        eventName: string;
+      obj: {
+        countries: Record<string, number>;
+        urls: Record<string, number>;
+        referrers: Record<string, number>;
+        events: RealtimeEvent[];
       },
+      event: RealtimeActivity,
     ) => {
       const { countries, urls, referrers, events } = obj;
       const { sessionId, urlPath, referrerDomain, country, eventName } = event;
@@ -67,11 +69,11 @@ export async function getRealtimeData(
     events: events.reverse(),
     series: {
       views: pageviews,
-      visitors: sessions,
+      visitors: sessions.filter(({ x }) => x),
     },
     totals: {
       views: pageviews.reduce((sum: number, { y }: { y: number }) => Number(sum) + Number(y), 0),
-      visitors: sessions.reduce((sum: number, { y }: { y: number }) => Number(sum) + Number(y), 0),
+      visitors: Number(total?.y ?? 0),
       events: activity.filter(e => e.eventName).length,
       countries: Object.keys(countries).length,
     },

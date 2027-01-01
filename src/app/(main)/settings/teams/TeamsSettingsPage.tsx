@@ -1,12 +1,13 @@
 'use client';
-import TeamsDataTable from './TeamsDataTable';
-import TeamsHeader from './TeamsHeader';
+import { Column } from '@umami/react-zen';
+import { TeamsDataTable } from '@/app/(main)/teams/TeamsDataTable';
+import { TeamsHeader } from '@/app/(main)/teams/TeamsHeader';
 
-export default function TeamsSettingsPage() {
+export function TeamsSettingsPage() {
   return (
-    <>
+    <Column>
       <TeamsHeader />
-      <TeamsDataTable />
-    </>
+      <TeamsDataTable allowCardView={false} />
+    </Column>
   );
 }

@@ -1,20 +1,26 @@
-import classNames from 'classnames';
+import { Row, type RowProps } from '@umami/react-zen';
 import { useMessages } from '@/components/hooks';
-import styles from './Empty.module.css';
 
-export interface EmptyProps {
+export interface EmptyProps extends RowProps {
   message?: string;
-  className?: string;
 }
 
-export function Empty({ message, className }: EmptyProps) {
-  const { formatMessage, messages } = useMessages();
+export function Empty({ message, ...props }: EmptyProps) {
+  const { t, messages } = useMessages();
 
   return (
-    <div className={classNames(styles.container, className)}>
-      {message || formatMessage(messages.noDataAvailable)}
-    </div>
+    <Row
+      color="muted"
+      alignItems="center"
+      justifyContent="center"
+      textAlign="center"
+      width="100%"
+      height="100%"
+      minHeight="70px"
+      flexGrow={1}
+      {...props}
+    >
+      {message || t(messages.noDataAvailable)}
+    </Row>
   );
 }
-
-export default Empty;

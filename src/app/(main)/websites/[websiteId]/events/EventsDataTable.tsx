@@ -1,20 +1,29 @@
-import { useWebsiteEvents } from '@/components/hooks';
-import EventsTable from './EventsTable';
-import DataTable from '@/components/common/DataTable';
-import { ReactNode } from 'react';
+import { useState } from 'react';
+import { DataGrid } from '@/components/common/DataGrid';
+import { useMessages, useWebsiteEventsQuery } from '@/components/hooks';
+import { SegmentedControl } from '@/components/input/SegmentedControl';
+import { EventsTable } from './EventsTable';
 
-export default function EventsDataTable({
-  websiteId,
-}: {
-  websiteId?: string;
-  teamId?: string;
-  children?: ReactNode;
-}) {
-  const queryResult = useWebsiteEvents(websiteId);
+export function EventsDataTable({ websiteId }: { websiteId: string }) {
+  const { t, labels } = useMessages();
+  const [view, setView] = useState('all');
+  const query = useWebsiteEventsQuery(websiteId, { view });
+
+  const items = [
+    { value: 'all', label: t(labels.all) },
+    { value: 'views', label: t(labels.views) },
+    { value: 'events', label: t(labels.events) },
+  ];
 
   return (
-    <DataTable queryResult={queryResult} allowSearch={true} autoFocus={false}>
+    <DataGrid
+      query={query}
+      allowSearch={true}
+      autoFocus={false}
+      allowPaging={true}
+      renderFilters={() => <SegmentedControl items={items} value={view} onChange={setView} />}
+    >
       {({ data }) => <EventsTable data={data} />}
-    </DataTable>
+    </DataGrid>
   );
 }

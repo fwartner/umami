@@ -1,62 +1,43 @@
-import { z } from 'zod';
 import JSZip from 'jszip';
-import Papa from 'papaparse';
-import { getRequestFilters, parseRequest } from '@/lib/request';
-import { unauthorized, json } from '@/lib/response';
-import { canViewWebsite } from '@/lib/auth';
-import { pagingParams } from '@/lib/schema';
-import { getEventMetrics, getPageviewMetrics, getSessionMetrics } from '@/queries';
+import { toCsv } from '@/lib/csv';
+import { getQueryFilters, parseRequest } from '@/lib/request';
+import { json, unauthorized } from '@/lib/response';
+import { canViewAuthenticatedWebsite } from '@/permissions';
+import { getEventMetrics, getPageviewMetrics, getSessionMetrics } from '@/queries/sql';
+import { exportQuerySchema } from '../analytics-schema';
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ websiteId: string }> },
 ) {
-  const schema = z.object({
-    startAt: z.coerce.number().int(),
-    endAt: z.coerce.number().int(),
-    ...pagingParams,
-  });
-
-  const { auth, query, error } = await parseRequest(request, schema);
+  const { auth, query, error } = await parseRequest(request, exportQuerySchema);
 
   if (error) {
     return error();
   }
 
   const { websiteId } = await params;
-  const { startAt, endAt } = query;
 
-  if (!(await canViewWebsite(auth, websiteId))) {
+  if (!(await canViewAuthenticatedWebsite(auth, websiteId))) {
     return unauthorized();
   }
 
-  const startDate = new Date(+startAt);
-  const endDate = new Date(+endAt);
-
-  const filters = {
-    ...(await getRequestFilters(query)),
-    startDate,
-    endDate,
-  };
+  const { limit } = query;
+  const filters = await getQueryFilters(query, websiteId);
 
   const [events, pages, referrers, browsers, os, devices, countries] = await Promise.all([
-    getEventMetrics(websiteId, 'event', filters),
-    getPageviewMetrics(websiteId, 'url', filters),
-    getPageviewMetrics(websiteId, 'referrer', filters),
-    getSessionMetrics(websiteId, 'browser', filters),
-    getSessionMetrics(websiteId, 'os', filters),
-    getSessionMetrics(websiteId, 'device', filters),
-    getSessionMetrics(websiteId, 'country', filters),
+    getEventMetrics(websiteId, { type: 'event', limit }, filters),
+    getPageviewMetrics(websiteId, { type: 'path', limit }, filters),
+    getPageviewMetrics(websiteId, { type: 'referrer', limit }, filters),
+    getSessionMetrics(websiteId, { type: 'browser', limit }, filters),
+    getSessionMetrics(websiteId, { type: 'os', limit }, filters),
+    getSessionMetrics(websiteId, { type: 'device', limit }, filters),
+    getSessionMetrics(websiteId, { type: 'country', limit }, filters),
   ]);
 
   const zip = new JSZip();
 
-  const parse = (data: any) => {
-    return Papa.unparse(data, {
-      header: true,
-      skipEmptyLines: true,
-    });
-  };
+  const parse = (data: any) => toCsv(data, { header: true, skipEmptyLines: true });
 
   zip.file('events.csv', parse(events));
   zip.file('pages.csv', parse(pages));

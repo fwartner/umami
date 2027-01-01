@@ -1,86 +1,95 @@
-import { useState } from 'react';
-import { Icon, Modal, Dropdown, Item, Text, Flexbox } from 'react-basics';
-import { endOfYear, isSameDay } from 'date-fns';
-import DatePickerForm from '@/components/metrics/DatePickerForm';
-import { useLocale, useMessages } from '@/components/hooks';
-import Icons from '@/components/icons';
-import { formatDate, parseDateValue } from '@/lib/date';
-import styles from './DateFilter.module.css';
-import classNames from 'classnames';
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@umami/react-zen';
+import { type ComponentProps, type CSSProperties, Fragment, useState } from 'react';
+import { DateDisplay } from '@/components/common/DateDisplay';
+import { useMessages } from '@/components/hooks';
+import { DatePickerForm } from '@/components/metrics/DatePickerForm';
+import { getMaxSelectableDate, parseDateRange } from '@/lib/date';
 
 export interface DateFilterProps {
-  value: string;
-  startDate: Date;
-  endDate: Date;
-  offset?: number;
-  className?: string;
+  value?: string;
   onChange?: (value: string) => void;
   showAllTime?: boolean;
-  alignment?: 'start' | 'center' | 'end';
+  renderDate?: boolean;
+  placement?: string;
+  className?: string;
+  buttonProps?: { className?: string; style?: CSSProperties };
 }
 
 export function DateFilter({
-  startDate,
-  endDate,
   value,
-  offset = 0,
-  className,
   onChange,
-  showAllTime = false,
-  alignment = 'end',
+  showAllTime,
+  renderDate,
+  placement = 'bottom',
+  className,
+  buttonProps,
 }: DateFilterProps) {
-  const { formatMessage, labels } = useMessages();
+  const { t, labels } = useMessages();
   const [showPicker, setShowPicker] = useState(false);
-  const { locale } = useLocale();
+  const { startDate, endDate } = parseDateRange(value) || {};
 
   const options = [
-    { label: formatMessage(labels.today), value: '0day' },
+    { label: t(labels.today), value: '0day' },
     {
-      label: formatMessage(labels.lastHours, { x: 24 }),
+      label: t(labels.lastHours, { x: '24' }),
       value: '24hour',
     },
     {
-      label: formatMessage(labels.thisWeek),
+      label: t(labels.thisWeek),
       value: '0week',
       divider: true,
     },
     {
-      label: formatMessage(labels.lastDays, { x: 7 }),
+      label: t(labels.lastDays, { x: '7' }),
       value: '7day',
     },
     {
-      label: formatMessage(labels.thisMonth),
+      label: t(labels.thisMonth),
       value: '0month',
       divider: true,
     },
     {
-      label: formatMessage(labels.lastDays, { x: 30 }),
+      label: t(labels.lastDays, { x: '30' }),
       value: '30day',
     },
     {
-      label: formatMessage(labels.lastDays, { x: 90 }),
+      label: t(labels.lastDays, { x: '90' }),
       value: '90day',
     },
-    { label: formatMessage(labels.thisYear), value: '0year', divider: true },
+    { label: t(labels.thisYear), value: '0year' },
     {
-      label: formatMessage(labels.lastMonths, { x: 6 }),
+      label: t(labels.lastMonths, { x: '6' }),
       value: '6month',
+      divider: true,
     },
     {
-      label: formatMessage(labels.lastMonths, { x: 12 }),
+      label: t(labels.lastMonths, { x: '12' }),
       value: '12month',
     },
     showAllTime && {
-      label: formatMessage(labels.allTime),
+      label: t(labels.allTime),
       value: 'all',
       divider: true,
     },
     {
-      label: formatMessage(labels.customRange),
+      label: t(labels.customRange),
       value: 'custom',
       divider: true,
     },
-  ].filter(n => n);
+  ]
+    .filter(n => n)
+    .map((a, id) => ({ ...a, id }));
 
   const handleChange = (value: string) => {
     if (value === 'custom') {
@@ -95,94 +104,69 @@ export function DateFilter({
     onChange(value);
   };
 
-  const handleClose = () => setShowPicker(false);
-
-  const renderValue = (value: string) => {
-    const { unit } = parseDateValue(value) || {};
-
-    if (offset && unit === 'year') {
-      return formatDate(startDate, 'yyyy', locale);
-    }
-
-    if (offset && unit === 'month') {
-      return formatDate(startDate, 'MMMM yyyy', locale);
-    }
-
-    if (value.startsWith('range') || offset) {
-      return (
-        <CustomRange
-          startDate={startDate}
-          endDate={endDate}
-          unit={unit}
-          onClick={() => handleChange('custom')}
-        />
-      );
-    }
-
-    return options.find(e => e.value === value)?.label;
+  const renderValue = (selected: string) => {
+    return (value?.startsWith('range') || renderDate) && startDate && endDate ? (
+      <DateDisplay startDate={startDate} endDate={endDate} />
+    ) : (
+      options.find(option => option.value === selected)?.label
+    );
   };
+
+  const selectedValue = value?.endsWith(':all') ? 'all' : value;
+
+  const [side, align] = String(placement).split(' ');
 
   return (
     <>
-      <Dropdown
-        className={classNames(className, styles.dropdown)}
-        items={options}
-        renderValue={renderValue}
-        value={value}
-        alignment={alignment}
-        placeholder={formatMessage(labels.selectDate)}
-        onChange={key => handleChange(key as any)}
-      >
-        {({ label, value, divider }) => (
-          <Item key={value} divider={divider}>
-            {label}
-          </Item>
-        )}
-      </Dropdown>
-      {showPicker && (
-        <Modal onClose={handleClose}>
-          <DatePickerForm
-            startDate={startDate}
-            endDate={endDate}
-            minDate={new Date(2000, 0, 1)}
-            maxDate={endOfYear(new Date())}
-            onChange={handlePickerChange}
-            onClose={() => setShowPicker(false)}
-          />
-        </Modal>
-      )}
+      <Select value={selectedValue} onValueChange={handleChange}>
+        <SelectTrigger
+          aria-label={t(labels.selectDate)}
+          {...buttonProps}
+          className={[className, buttonProps?.className].filter(Boolean).join(' ') || undefined}
+        >
+          <SelectValue placeholder={t(labels.selectDate)}>{renderValue}</SelectValue>
+        </SelectTrigger>
+        <SelectContent
+          alignItemWithTrigger={false}
+          side={side as ComponentProps<typeof SelectContent>['side']}
+          align={align === 'top' ? 'start' : align === 'bottom' ? 'end' : (align as any)}
+          style={{ minWidth: 200 }}
+        >
+          <SelectGroup>
+            {options.map(({ label, value, divider }: any) => {
+              return (
+                <Fragment key={label}>
+                  {divider && <SelectSeparator />}
+                  <SelectItem value={value}>{label}</SelectItem>
+                </Fragment>
+              );
+            })}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Dialog open={showPicker} onOpenChange={setShowPicker}>
+        <DialogContent
+          showCloseButton={false}
+          style={{
+            width: 'auto',
+            // Fits the two-month range calendar, so switching to a single day doesn't resize it.
+            minWidth: 'min(536px, calc(100% - 2rem))',
+            maxWidth: 'calc(100% - 2rem)',
+          }}
+        >
+          {showPicker && (
+            <DatePickerForm
+              title={<DialogTitle>{t(labels.selectDate)}</DialogTitle>}
+              startDate={startDate}
+              endDate={endDate}
+              minDate={new Date(2000, 0, 1)}
+              maxDate={getMaxSelectableDate()}
+              onChange={handlePickerChange}
+              onClose={() => setShowPicker(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
-
-const CustomRange = ({ startDate, endDate, unit, onClick }) => {
-  const { locale } = useLocale();
-
-  const monthFormat = unit === 'month';
-
-  function handleClick(e) {
-    e.stopPropagation();
-
-    onClick();
-  }
-
-  return (
-    <Flexbox gap={10} alignItems="center" wrap="nowrap">
-      <Icon className="mr-2" onClick={handleClick}>
-        <Icons.Calendar />
-      </Icon>
-      <Text>
-        {monthFormat ? (
-          <>{formatDate(startDate, 'MMMM yyyy', locale)}</>
-        ) : (
-          <>
-            {formatDate(startDate, 'd LLL y', locale)}
-            {!isSameDay(startDate, endDate) && ` — ${formatDate(endDate, 'd LLL y', locale)}`}
-          </>
-        )}
-      </Text>
-    </Flexbox>
-  );
-};
-
-export default DateFilter;

@@ -1,0 +1,77 @@
+import {
+  Button,
+  Column,
+  DialogFooter,
+  Form,
+  FormField,
+  FormSubmitButton,
+  TextInput,
+} from '@umami/react-zen';
+import { useState } from 'react';
+import { useApi, useMessages, useModified } from '@/components/hooks';
+import { ShareSettingsFields } from '@/components/share/ShareSettingsFields';
+
+export function SimpleShareCreateForm({
+  createPath,
+  onSave,
+  onCancel,
+}: {
+  createPath: string;
+  onSave?: () => void;
+  onCancel?: () => void;
+}) {
+  const { post } = useApi();
+  const { touch } = useModified();
+  const { t, labels, getErrorMessage } = useMessages();
+  const [isPending, setIsPending] = useState(false);
+  const [error, setError] = useState<any>(null);
+
+  const handleSubmit = async (data: { name: string; allowFilter?: boolean; theme?: string }) => {
+    setIsPending(true);
+    setError(null);
+
+    try {
+      await post(createPath, {
+        name: data.name,
+        parameters: {
+          allowFilter: data.allowFilter ?? true,
+          theme: data.theme === 'system' ? undefined : data.theme,
+        },
+      });
+
+      touch('shares');
+      onSave?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setIsPending(false);
+    }
+  };
+
+  return (
+    <Form
+      onSubmit={handleSubmit}
+      error={getErrorMessage(error)}
+      defaultValues={{ name: '', allowFilter: true, theme: 'system' }}
+    >
+      {({ watch }) => (
+        <Column gap="6">
+          <FormField label={t(labels.name)} name="name" rules={{ required: t(labels.required) }}>
+            <TextInput autoComplete="off" autoFocus />
+          </FormField>
+          <ShareSettingsFields />
+          <DialogFooter>
+            {onCancel && (
+              <Button variant="outline" disabled={isPending} onClick={onCancel}>
+                {t(labels.cancel)}
+              </Button>
+            )}
+            <FormSubmitButton disabled={isPending || !watch('name')}>
+              {t(labels.add)}
+            </FormSubmitButton>
+          </DialogFooter>
+        </Column>
+      )}
+    </Form>
+  );
+}

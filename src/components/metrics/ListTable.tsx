@@ -1,124 +1,208 @@
-import Empty from '@/components/common/Empty';
-import { useMessages } from '@/components/hooks';
-import { formatLongCurrency, formatLongNumber } from '@/lib/format';
-import { animated, config, useSpring } from '@react-spring/web';
-import classNames from 'classnames';
-import { ReactNode } from 'react';
-import { FixedSizeList } from 'react-window';
-import styles from './ListTable.module.css';
+import { Column, Grid, Row, Skeleton, Text } from '@umami/react-zen';
+import type { ReactNode } from 'react';
+import { List, type RowComponentProps } from 'react-window';
+import { Empty } from '@/components/common/Empty';
+import { useMessages, useMobile } from '@/components/hooks';
+import { formatLongNumber } from '@/lib/format';
 
 const ITEM_SIZE = 30;
+// Varied label widths so placeholder rows read as a list rather than a block.
+const SKELETON_LABEL_WIDTHS = [
+  '70%',
+  '55%',
+  '62%',
+  '48%',
+  '66%',
+  '52%',
+  '58%',
+  '44%',
+  '60%',
+  '50%',
+];
+
+interface ListData {
+  label: string;
+  count: number;
+  percent: number;
+}
 
 export interface ListTableProps {
-  data?: any[];
+  data?: ListData[];
   title?: string;
   metric?: string;
   className?: string;
-  renderLabel?: (row: any, index: number) => ReactNode;
-  renderChange?: (row: any, index: number) => ReactNode;
-  animate?: boolean;
+  renderLabel?: (data: ListData, index: number) => ReactNode;
+  renderChange?: (data: ListData, index: number) => ReactNode;
   virtualize?: boolean;
   showPercentage?: boolean;
   itemCount?: number;
-  currency?: string;
+  formatCount?: (n: number) => string;
+  /** Shows placeholder rows in place of the data, keeping the header. */
+  loading?: boolean;
+  /** Number of placeholder rows while `loading` (default: 10). */
+  loadingRows?: number;
 }
 
 export function ListTable({
   data = [],
   title,
   metric,
-  className,
   renderLabel,
   renderChange,
-  animate = true,
   virtualize = false,
   showPercentage = true,
   itemCount = 10,
-  currency,
+  formatCount,
+  loading = false,
+  loadingRows = 10,
 }: ListTableProps) {
-  const { formatMessage, labels } = useMessages();
+  const { t, labels } = useMessages();
+  const { isPhone } = useMobile();
 
-  const getRow = (row: { x: any; y: any; z: any }, index: number) => {
-    const { x: label, y: value, z: percent } = row;
+  const getRow = (row: ListData, index: number) => {
+    const { label, count, percent } = row;
 
     return (
-      <AnimatedRow
-        key={label}
-        label={renderLabel ? renderLabel(row, index) : label ?? formatMessage(labels.unknown)}
-        value={value}
+      <ListTableItem
+        key={`${label}${index}`}
+        label={renderLabel ? renderLabel(row, index) : (label ?? t(labels.unknown))}
+        value={count}
         percent={percent}
-        animate={animate && !virtualize}
         showPercentage={showPercentage}
         change={renderChange ? renderChange(row, index) : null}
-        currency={currency}
+        formatCount={formatCount}
+        isPhone={isPhone}
       />
     );
   };
 
-  const Row = ({ index, style }) => {
-    return <div style={style}>{getRow(data[index], index)}</div>;
-  };
-
   return (
-    <div className={classNames(styles.table, className)}>
-      <div className={styles.header}>
-        <div className={styles.title}>{title}</div>
-        <div className={styles.metric}>{metric}</div>
-      </div>
-      <div className={styles.body}>
-        {data?.length === 0 && <Empty className={styles.empty} />}
-        {virtualize && data.length > 0 ? (
-          <FixedSizeList
-            width="100%"
-            height={itemCount * ITEM_SIZE}
-            itemCount={data.length}
-            itemSize={ITEM_SIZE}
-          >
-            {Row}
-          </FixedSizeList>
+    <Column gap flexGrow={1}>
+      <Grid
+        alignItems="center"
+        justifyContent="space-between"
+        paddingLeft="2"
+        columns={'1fr 100px'}
+      >
+        <Text weight="medium" color="muted">
+          {title}
+        </Text>
+        <Text weight="medium" color="muted" align="center">
+          {metric}
+        </Text>
+      </Grid>
+      <Column gap="1" flexGrow={1}>
+        {loading ? (
+          Array.from({ length: loadingRows }, (_, index) => (
+            <SkeletonRow key={index} index={index} showPercentage={showPercentage} />
+          ))
+        ) : data?.length === 0 ? (
+          <Empty />
+        ) : virtualize ? (
+          <List
+            style={{ width: '100%', height: itemCount * ITEM_SIZE }}
+            defaultHeight={itemCount * ITEM_SIZE}
+            rowCount={data.length}
+            rowHeight={ITEM_SIZE}
+            rowComponent={ListTableRow}
+            rowProps={{ data, getRow }}
+          />
         ) : (
           data.map(getRow)
         )}
-      </div>
-    </div>
+      </Column>
+    </Column>
   );
 }
 
-const AnimatedRow = ({
+const ListTableRow = ({
+  index,
+  style,
+  data,
+  getRow,
+}: RowComponentProps<{
+  data: ListData[];
+  getRow: (row: ListData, index: number) => ReactNode;
+}>) => {
+  return <div style={style}>{getRow(data[index], index)}</div>;
+};
+
+function SkeletonRow({ index, showPercentage }: { index: number; showPercentage: boolean }) {
+  return (
+    <Grid
+      data-test="list-skeleton-row"
+      columns={showPercentage ? '1fr 50px 50px' : '1fr 100px'}
+      paddingLeft="2"
+      alignItems="center"
+      gap
+      style={{ height: ITEM_SIZE }}
+    >
+      <Skeleton
+        style={{
+          width: SKELETON_LABEL_WIDTHS[index % SKELETON_LABEL_WIDTHS.length],
+          height: 14,
+        }}
+      />
+      <Row justifyContent={showPercentage ? 'flex-end' : 'center'}>
+        <Skeleton style={{ width: 32, height: 14 }} />
+      </Row>
+      {showPercentage && (
+        <Row paddingLeft="3" border="left" borderColor="input" height="100%" alignItems="center">
+          <Skeleton style={{ width: 28, height: 14 }} />
+        </Row>
+      )}
+    </Grid>
+  );
+}
+
+const ListTableItem = ({
   label,
   value = 0,
   percent,
   change,
-  animate,
   showPercentage = true,
-  currency,
+  formatCount,
+  isPhone,
 }) => {
-  const props = useSpring({
-    width: percent,
-    y: value,
-    from: { width: 0, y: 0 },
-    config: animate ? config.default : { duration: 0 },
-  });
+  const y = !Number.isNaN(value) ? value : 0;
 
   return (
-    <div className={styles.row}>
-      <div className={styles.label}>{label}</div>
-      <div className={styles.value}>
+    <Grid
+      columns={showPercentage ? '1fr 50px 50px' : '1fr 100px'}
+      paddingLeft="2"
+      alignItems="center"
+      borderRadius
+      gap
+      hover={{ backgroundColor: 'hover' }}
+    >
+      <Row alignItems="center">
+        <Text truncate={true} style={{ maxWidth: isPhone ? '200px' : '400px' }}>
+          {label}
+        </Text>
+      </Row>
+      <Row
+        alignItems="center"
+        height="30px"
+        justifyContent={showPercentage ? 'flex-end' : 'center'}
+      >
         {change}
-        <animated.div className={styles.value} title={props?.y as any}>
-          {currency
-            ? props.y?.to(n => formatLongCurrency(n, currency))
-            : props.y?.to(formatLongNumber)}
-        </animated.div>
-      </div>
+        <Text weight="bold">
+          <div title={String(value)}>{formatCount ? formatCount(y) : formatLongNumber(y)}</div>
+        </Text>
+      </Row>
       {showPercentage && (
-        <div className={styles.percent}>
-          <animated.div className={styles.bar} style={{ width: props.width.to(n => `${n}%`) }} />
-          <animated.span>{props.width.to(n => `${n?.toFixed?.(0)}%`)}</animated.span>
-        </div>
+        <Row
+          alignItems="center"
+          justifyContent="flex-start"
+          position="relative"
+          border="left"
+          borderColor="input"
+          color="muted"
+          paddingLeft="3"
+        >
+          <div>{`${percent?.toFixed?.(0)}%`}</div>
+        </Row>
       )}
-    </div>
+    </Grid>
   );
 };
-
-export default ListTable;

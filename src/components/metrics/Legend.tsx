@@ -1,38 +1,50 @@
-import { StatusLight } from 'react-basics';
+import { Row, StatusLight, Text } from '@umami/react-zen';
 import { colord } from 'colord';
-import classNames from 'classnames';
-import { LegendItem } from 'chart.js/auto';
-import styles from './Legend.module.css';
+import type { MouseEvent } from 'react';
+
+export interface LegendItem {
+  text: string;
+  color?: string;
+  hidden?: boolean;
+}
 
 export function Legend({
   items = [],
   onClick,
 }: {
-  items: any[];
-  onClick: (index: LegendItem) => void;
+  items: LegendItem[];
+  /** The event lets a chart act on modifier keys (Ctrl/⌘/Alt-click). */
+  onClick?: (item: LegendItem, event: MouseEvent) => void;
 }) {
   if (!items.find(({ text }) => text)) {
     return null;
   }
 
   return (
-    <div className={styles.legend}>
+    <Row gap wrap="wrap" justifyContent="center">
       {items.map(item => {
-        const { text, fillStyle, hidden } = item;
-        const color = colord(fillStyle);
+        const { text, color: fill, hidden } = item;
+        const color = colord(fill || '#999');
 
         return (
-          <div
+          <Row
             key={text}
-            className={classNames(styles.label, { [styles.hidden]: hidden })}
-            onClick={() => onClick(item)}
+            onClick={onClick ? event => onClick(item, event) : undefined}
+            style={onClick ? { cursor: 'pointer' } : undefined}
           >
-            <StatusLight color={color.alpha(color.alpha() + 0.2).toHex()}>{text}</StatusLight>
-          </div>
+            <StatusLight color={color.alpha(color.alpha() + 0.2).toHex()}>
+              <Text
+                size="sm"
+                color={hidden ? 'muted' : undefined}
+                truncate={true}
+                style={{ maxWidth: '300px' }}
+              >
+                {text}
+              </Text>
+            </StatusLight>
+          </Row>
         );
       })}
-    </div>
+    </Row>
   );
 }
-
-export default Legend;

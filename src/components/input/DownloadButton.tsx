@@ -1,7 +1,8 @@
-import Papa from 'papaparse';
-import { Button, Icon, TooltipPopup } from 'react-basics';
-import Icons from '@/components/icons';
+import { Button } from '@umami/react-zen';
+import { IconLabel } from '@/components/common/IconLabel';
 import { useMessages } from '@/components/hooks';
+import { Download } from '@/components/icons';
+import { toCsv } from '@/lib/csv';
 
 export function DownloadButton({
   filename = 'data',
@@ -11,20 +12,16 @@ export function DownloadButton({
   data?: any;
   onClick?: () => void;
 }) {
-  const { formatMessage, labels } = useMessages();
+  const { t, labels } = useMessages();
 
   const handleClick = async () => {
-    downloadCsv(`${filename}.csv`, Papa.unparse(data));
+    downloadCsv(`${filename}.csv`, toCsv(data));
   };
 
   return (
-    <TooltipPopup label={formatMessage(labels.download)} position="top">
-      <Button variant="quiet" onClick={handleClick} disabled={!data}>
-        <Icon>
-          <Icons.Download />
-        </Icon>
-      </Button>
-    </TooltipPopup>
+    <Button variant="outline" onClick={handleClick} disabled={!data || data.length === 0}>
+      <IconLabel icon={<Download />} label={t(labels.download)} />
+    </Button>
   );
 }
 

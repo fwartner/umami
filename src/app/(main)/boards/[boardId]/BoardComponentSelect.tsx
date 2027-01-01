@@ -1,0 +1,603 @@
+import {
+  Box,
+  Button,
+  Column,
+  DialogFooter,
+  Field,
+  FieldLabel,
+  Icon,
+  Row,
+  SearchInput,
+  SearchSelect,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Separator,
+  Text,
+  TextInput,
+} from '@umami/react-zen';
+import { useEffect, useMemo, useState } from 'react';
+import { OverlayScrollArea } from '@/components/common/OverlayScrollArea';
+import { useApi, useEventDataPropertiesQuery, useMessages } from '@/components/hooks';
+import { useModified } from '@/components/hooks/useModified';
+import { Globe, Grid2x2, LayoutGrid, Link } from '@/components/icons';
+import { LinkSelect } from '@/components/input/LinkSelect';
+import { PixelSelect } from '@/components/input/PixelSelect';
+import { SegmentedControl } from '@/components/input/SegmentedControl';
+import { WebsiteSelect } from '@/components/input/WebsiteSelect';
+import {
+  BOARD_ENTITY_TYPES,
+  type BoardEntityType,
+  type BoardType,
+  getComponentEntity,
+  isOpenBoardType,
+} from '@/lib/boards';
+import type { BoardComponentConfig } from '@/lib/types';
+import { BoardEventPropertyField } from '../BoardEventPropertyField';
+import {
+  type ComponentDefinition,
+  type ConfigField,
+  getComponentDefinition,
+  getComponentGroups,
+  getDefaultConfigValues,
+  isBoardComponentSupported,
+} from '../boardComponentRegistry';
+import { resetEventPropertyValues } from '../eventPropertyConfig';
+import { BoardComponentPreview } from './BoardComponentPreview';
+import styles from './BoardComponentSelect.module.css';
+
+export function BoardComponentSelect({
+  teamId,
+  boardType,
+  boardEntityType,
+  boardEntityId,
+  initialConfig,
+  onSelect,
+  onClose,
+}: {
+  teamId?: string;
+  boardType: BoardType;
+  boardEntityType?: BoardEntityType;
+  boardEntityId?: string;
+  initialConfig?: BoardComponentConfig;
+  onSelect: (config: BoardComponentConfig) => void;
+  onClose: () => void;
+}) {
+  const { t, labels, messages } = useMessages();
+  const { get, useQuery } = useApi();
+  const initialEntity = getComponentEntity(initialConfig);
+  const [selectedDef, setSelectedDef] = useState<ComponentDefinition | null>(null);
+  const [configValues, setConfigValues] = useState<Record<string, any>>({});
+  const [selectedEntityType, setSelectedEntityType] = useState<BoardEntityType>(
+    initialEntity.entityType || boardEntityType || BOARD_ENTITY_TYPES.website,
+  );
+  const [selectedEntityId, setSelectedEntityId] = useState(initialEntity.entityId || boardEntityId);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [search, setSearch] = useState('');
+
+  const isOpenType = isOpenBoardType(boardType);
+  const activeEntityType = isOpenType ? selectedEntityType : boardEntityType;
+  const isSelectedDefSupported = selectedDef
+    ? isBoardComponentSupported(selectedDef, activeEntityType, boardType)
+    : false;
+
+  useEffect(() => {
+    if (!initialConfig) {
+      return;
+    }
+
+    const definition = getComponentDefinition(initialConfig.type);
+
+    if (!definition) {
+      return;
+    }
+
+    setSelectedDef(definition);
+    const entityType = initialEntity.entityType || boardEntityType || BOARD_ENTITY_TYPES.website;
+    setConfigValues(getDefaultConfigValues(definition, initialConfig, entityType));
+    setSelectedEntityType(entityType);
+    setSelectedEntityId(initialEntity.entityId || boardEntityId);
+    setTitle(initialConfig.title ?? definition.name);
+    setDescription(initialConfig.description || '');
+  }, [
+    initialConfig,
+    boardEntityId,
+    boardEntityType,
+    initialEntity.entityId,
+    initialEntity.entityType,
+  ]);
+
+  const handleSelectComponent = (def: ComponentDefinition) => {
+    setSelectedDef(def);
+    setConfigValues(getDefaultConfigValues(def, undefined, activeEntityType));
+    setTitle(def.name);
+    setDescription('');
+  };
+
+  const handleConfigChange = (name: string, value: any) => {
+    setConfigValues(prev => ({ ...prev, [name]: value }));
+  };
+
+  const handleConfigPatch = (patch: Record<string, any>) => {
+    setConfigValues(prev => ({ ...prev, ...patch }));
+  };
+
+  // Only the website picker calls this. Loading a saved config sets the website from the effect
+  // above, so a saved event, property and dataType are kept.
+  const handleWebsiteChange = (value: string) => {
+    setConfigValues(prev => resetEventPropertyValues(prev, selectedEntityId, value));
+    setSelectedEntityId(value);
+  };
+
+  const handleEntityTypeChange = (value: string) => {
+    const nextEntityType = value as BoardEntityType;
+    setSelectedEntityType(nextEntityType);
+    setSelectedEntityId(undefined);
+
+    if (selectedDef && isBoardComponentSupported(selectedDef, nextEntityType, boardType)) {
+      setConfigValues(getDefaultConfigValues(selectedDef, undefined, nextEntityType));
+    } else {
+      setSelectedDef(null);
+      setConfigValues({});
+      setTitle('');
+      setDescription('');
+    }
+  };
+
+  const needsEntity = selectedDef?.entities !== 'none';
+  const resolvedEntityType = needsEntity
+    ? isOpenType
+      ? selectedEntityType
+      : boardEntityType
+    : undefined;
+  const resolvedEntityId = needsEntity
+    ? isOpenType
+      ? selectedEntityId
+      : boardEntityId
+    : undefined;
+
+  const reportFields = selectedDef?.configFields?.filter(
+    field => field.type === 'report' && field.reportType,
+  );
+  const { modified: funnelsModified } = useModified('websites:funnels');
+  const { modified: goalsModified } = useModified('websites:goals');
+  const { data: reportOptionsData, isLoading: isLoadingReportOptions } = useQuery({
+    queryKey: [
+      'board-component-report-options',
+      funnelsModified,
+      goalsModified,
+      {
+        websiteId: resolvedEntityId,
+        reportTypes: reportFields?.map(field => field.reportType).join(','),
+      },
+    ],
+    queryFn: async () => {
+      const types = [...new Set(reportFields?.map(field => field.reportType).filter(Boolean))];
+
+      const entries = await Promise.all(
+        types.map(async type => {
+          const response = await get(`/websites/${resolvedEntityId}/${type}s`, {
+            pageSize: 1000,
+          });
+
+          return [type, response.data] as const;
+        }),
+      );
+
+      return Object.fromEntries(entries);
+    },
+    enabled: !!resolvedEntityId && !!reportFields?.length,
+  });
+  const reportOptionsByType = reportOptionsData ?? {};
+
+  const hasEventFields = !!selectedDef?.configFields?.some(
+    field => field.type === 'event' || field.type === 'eventProperty',
+  );
+  const { data: eventDataProperties, isLoading: isLoadingEventDataProperties } =
+    useEventDataPropertiesQuery(resolvedEntityId, {
+      enabled: hasEventFields && !!resolvedEntityId,
+    });
+
+  const hasRequiredConfig = selectedDef
+    ? (selectedDef.configFields ?? []).every(field => {
+        if (!field.required) {
+          return true;
+        }
+
+        const value = configValues[field.name];
+        return value !== undefined && value !== null && value !== '';
+      })
+    : false;
+
+  const entityTypeItems = [
+    { value: BOARD_ENTITY_TYPES.website, label: t(labels.website), icon: <Globe /> },
+    { value: BOARD_ENTITY_TYPES.pixel, label: t(labels.pixel), icon: <Grid2x2 /> },
+    { value: BOARD_ENTITY_TYPES.link, label: t(labels.link), icon: <Link /> },
+  ];
+
+  const handleAdd = () => {
+    if (!selectedDef || !isSelectedDefSupported || (needsEntity && isOpenType && !resolvedEntityId))
+      return;
+
+    const props: Record<string, any> = {};
+
+    if (selectedDef.defaultProps) {
+      Object.assign(props, selectedDef.defaultProps);
+    }
+
+    Object.assign(props, configValues);
+
+    for (const field of selectedDef.configFields ?? []) {
+      if (field.type === 'number' && props[field.name] != null && props[field.name] !== '') {
+        props[field.name] = Number(props[field.name]);
+      }
+    }
+
+    const config: BoardComponentConfig = {
+      type: selectedDef.type,
+      ...(needsEntity && isOpenType && resolvedEntityId
+        ? { entityType: resolvedEntityType, entityId: resolvedEntityId }
+        : {}),
+      title,
+      description,
+    };
+
+    if (Object.keys(props).length > 0) {
+      config.props = props;
+    }
+
+    onSelect(config);
+  };
+
+  const previewConfig: BoardComponentConfig | null = useMemo(
+    () =>
+      selectedDef
+        ? {
+            type: selectedDef.type,
+            props: { ...selectedDef.defaultProps, ...configValues },
+          }
+        : null,
+    [selectedDef, configValues],
+  );
+
+  const selectedReportLabel = useMemo(() => {
+    const reportField = reportFields?.[0];
+    if (!reportField?.reportType) {
+      return undefined;
+    }
+
+    const selectedId = configValues[reportField.name];
+    if (!selectedId) {
+      return undefined;
+    }
+
+    const options = reportOptionsByType[reportField.reportType] ?? [];
+    return options.find((option: { id: string; name: string }) => option.id === selectedId)?.name;
+  }, [reportFields, configValues, reportOptionsByType]);
+
+  const missingEntity = !!selectedDef && needsEntity && isOpenType && !resolvedEntityId;
+  const canSave = !!selectedDef && isSelectedDefSupported && hasRequiredConfig && !missingEntity;
+
+  const groupedDefinitions = useMemo(
+    () => getComponentGroups(boardType, activeEntityType, search, selectedDef?.type),
+    [boardType, activeEntityType, search, selectedDef?.type],
+  );
+
+  const configFields = selectedDef?.configFields ?? [];
+
+  const renderConfigField = (field: ConfigField) => {
+    const reportItems =
+      field.type === 'report'
+        ? (reportOptionsByType[field.reportType ?? ''] ?? []).map(
+            (option: { id: string; name: string }) => ({
+              id: option.id,
+              name: option.name,
+            }),
+          )
+        : [];
+
+    return (
+      <Field key={field.name} style={{ minWidth: 0, gap: 'var(--space-1_5)' }}>
+        <FieldLabel>{field.label}</FieldLabel>
+
+        {field.type === 'select' && (
+          <Select
+            items={field.optionsByEntityType?.[activeEntityType] ?? field.options}
+            value={String(configValues[field.name] ?? field.defaultValue ?? '')}
+            onValueChange={value => handleConfigChange(field.name, value as string)}
+          >
+            <SelectTrigger aria-label={field.label} style={{ width: '100%' }}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false} style={{ maxHeight: 300 }}>
+              <SelectGroup>
+                {(field.optionsByEntityType?.[activeEntityType] ?? field.options)?.map(option => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+
+        {field.type === 'segmented' && (
+          <SegmentedControl
+            fullWidth
+            aria-label={field.label}
+            items={field.optionsByEntityType?.[activeEntityType] ?? field.options ?? []}
+            value={String(configValues[field.name] ?? field.defaultValue ?? '')}
+            onChange={value => handleConfigChange(field.name, value)}
+          />
+        )}
+
+        {field.type === 'text' && (
+          <TextInput
+            value={String(configValues[field.name] ?? field.defaultValue ?? '')}
+            onValueChange={(value: string) => handleConfigChange(field.name, value)}
+          />
+        )}
+
+        {field.type === 'number' && (
+          <TextInput
+            type="number"
+            value={String(configValues[field.name] ?? field.defaultValue ?? '')}
+            onValueChange={(value: string) => handleConfigChange(field.name, value)}
+          />
+        )}
+
+        {field.type === 'textarea' && (
+          <TextInput
+            asTextArea
+            resize="vertical"
+            value={String(configValues[field.name] ?? field.defaultValue ?? '')}
+            onValueChange={(value: string) => handleConfigChange(field.name, value)}
+            style={{ minHeight: 96 }}
+          />
+        )}
+
+        {(field.type === 'event' || field.type === 'eventProperty') && (
+          <BoardEventPropertyField
+            fieldType={field.type}
+            data={eventDataProperties}
+            values={configValues}
+            onChange={handleConfigPatch}
+            isLoading={isLoadingEventDataProperties}
+          />
+        )}
+
+        {field.type === 'report' && (
+          <SearchSelect
+            items={reportItems}
+            value={(configValues[field.name] ?? field.defaultValue) || null}
+            onValueChange={value => handleConfigChange(field.name, value)}
+            placeholder={t(labels.select)}
+            searchPlaceholder={t(labels.search)}
+            emptyMessage={t(messages.noResultsFound)}
+            isLoading={isLoadingReportOptions}
+            disabled={!resolvedEntityId}
+            maxHeight={300}
+            triggerProps={{
+              'aria-label': field.label,
+              style: { width: '100%', justifyContent: 'space-between' },
+            }}
+          />
+        )}
+      </Field>
+    );
+  };
+
+  return (
+    <Column gap="4">
+      {isOpenType && (
+        <Row alignItems="center" justifyContent="space-between" gap="3" wrap="wrap">
+          <Row alignItems="center" gap="3" wrap="wrap" style={{ minWidth: 0 }}>
+            <Text size="sm" color="muted">
+              {t(labels.source)}
+            </Text>
+            <SegmentedControl
+              size="sm"
+              aria-label={t(labels.source)}
+              value={selectedEntityType}
+              onChange={handleEntityTypeChange}
+              items={entityTypeItems}
+            />
+            <Box style={{ width: 240, maxWidth: '100%' }}>
+              {selectedEntityType === BOARD_ENTITY_TYPES.pixel ? (
+                <PixelSelect
+                  pixelId={selectedEntityId}
+                  teamId={teamId}
+                  placeholder={t(labels.selectPixel)}
+                  buttonProps={{ style: { width: '100%' } }}
+                  onChange={value => setSelectedEntityId(value as string)}
+                />
+              ) : selectedEntityType === BOARD_ENTITY_TYPES.link ? (
+                <LinkSelect
+                  linkId={selectedEntityId}
+                  teamId={teamId}
+                  placeholder={t(labels.selectLink)}
+                  buttonProps={{ style: { width: '100%' } }}
+                  onChange={value => setSelectedEntityId(value as string)}
+                />
+              ) : (
+                <WebsiteSelect
+                  websiteId={selectedEntityId}
+                  teamId={teamId}
+                  placeholder={t(labels.selectWebsite)}
+                  buttonProps={{ style: { width: '100%' } }}
+                  onChange={value => handleWebsiteChange(value as string)}
+                />
+              )}
+            </Box>
+          </Row>
+          {selectedDef && !needsEntity && (
+            <Text size="xs" color="muted">
+              No source required
+            </Text>
+          )}
+        </Row>
+      )}
+
+      <Row
+        gap="4"
+        style={{
+          height: isOpenType
+            ? 'min(680px, calc(100dvh - 200px))'
+            : 'min(740px, calc(100dvh - 140px))',
+          minHeight: 520,
+        }}
+      >
+        {/* Left Rail: Component Catalog */}
+        <Column gap="3" height="100%" style={{ width: 212, flexShrink: 0, minWidth: 0 }}>
+          <SearchInput
+            value={search}
+            onValueChange={setSearch}
+            delay={0}
+            placeholder={t(labels.search)}
+          />
+          <OverlayScrollArea showScrollIndicators style={{ flex: 1, minHeight: 0 }}>
+            {groupedDefinitions.length > 0 ? (
+              <Column gap="3">
+                {groupedDefinitions.map(({ group, definitions }) => (
+                  <Column key={group} gap="1">
+                    <Box paddingX="2" paddingY="1">
+                      <Text size="xs" color="muted" weight="semibold">
+                        {group}
+                      </Text>
+                    </Box>
+                    {definitions.map(def => {
+                      const ComponentIcon = def.icon;
+                      const isSelected = selectedDef?.type === def.type;
+
+                      return (
+                        <button
+                          key={def.type}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectComponent(def)}
+                          className={styles.choice}
+                        >
+                          <Box
+                            paddingTop="0.5"
+                            style={{ flexShrink: 0 }}
+                            color={isSelected ? 'accent' : 'muted'}
+                          >
+                            <ComponentIcon size={16} />
+                          </Box>
+                          <Column gap="0.5" style={{ minWidth: 0, flex: 1 }}>
+                            <Text size="sm" weight={isSelected ? 'semibold' : 'medium'} truncate>
+                              {def.name}
+                            </Text>
+                            <Text size="xs" color="muted" truncate title={def.description}>
+                              {def.description}
+                            </Text>
+                          </Column>
+                        </button>
+                      );
+                    })}
+                  </Column>
+                ))}
+              </Column>
+            ) : (
+              <Column alignItems="center" justifyContent="center" height="100%" padding="4">
+                <Text size="sm" color="muted">
+                  {t(messages.noResultsFound)}
+                </Text>
+              </Column>
+            )}
+          </OverlayScrollArea>
+        </Column>
+
+        {/* Center Stage: Live Preview */}
+        <Column flexGrow={1} height="100%" style={{ minWidth: 0, minHeight: 0 }}>
+          {selectedDef && previewConfig ? (
+            <Column
+              border
+              borderRadius
+              backgroundColor="canvas"
+              flexGrow={1}
+              overflow="hidden"
+              style={{ minHeight: 0, minWidth: 0 }}
+            >
+              <OverlayScrollArea showScrollIndicators style={{ flex: 1, minHeight: 0 }}>
+                <BoardComponentPreview
+                  config={previewConfig}
+                  title={title}
+                  description={description}
+                  fallbackTitle={selectedDef.name}
+                  entityType={activeEntityType}
+                  reportLabel={selectedReportLabel}
+                />
+              </OverlayScrollArea>
+            </Column>
+          ) : (
+            <Column
+              border
+              borderRadius
+              backgroundColor="secondary"
+              alignItems="center"
+              justifyContent="center"
+              gap="2"
+              flexGrow={1}
+              padding="6"
+            >
+              <Icon size="lg" color="muted">
+                <LayoutGrid />
+              </Icon>
+              <Text color="muted">{t(messages.selectComponentPreview)}</Text>
+            </Column>
+          )}
+        </Column>
+
+        {/* Right Rail: Settings Inspector */}
+        {selectedDef && previewConfig && (
+          <Column height="100%" style={{ width: 248, flexShrink: 0, minWidth: 0, minHeight: 0 }}>
+            <OverlayScrollArea showScrollIndicators style={{ flex: 1, minHeight: 0 }}>
+              <Column gap="4" padding="1">
+                <Field style={{ minWidth: 0, gap: 'var(--space-1_5)' }}>
+                  <FieldLabel>{t(labels.title)}</FieldLabel>
+                  <TextInput
+                    value={title}
+                    onValueChange={setTitle}
+                    placeholder={selectedDef.name}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field style={{ minWidth: 0, gap: 'var(--space-1_5)' }}>
+                  <FieldLabel>{t(labels.description)}</FieldLabel>
+                  <TextInput
+                    asTextArea
+                    resize="vertical"
+                    value={description}
+                    onValueChange={setDescription}
+                    placeholder={t(labels.addDescription)}
+                    autoComplete="off"
+                  />
+                </Field>
+                {configFields.length > 0 && (
+                  <>
+                    <Separator />
+                    <Column gap="4">{configFields.map(renderConfigField)}</Column>
+                  </>
+                )}
+              </Column>
+            </OverlayScrollArea>
+          </Column>
+        )}
+      </Row>
+
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose}>
+          {t(labels.cancel)}
+        </Button>
+        <Button onClick={handleAdd} disabled={!canSave}>
+          {t(labels.save)}
+        </Button>
+      </DialogFooter>
+    </Column>
+  );
+}

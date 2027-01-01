@@ -1,37 +1,35 @@
-.row {
+.externalLink {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-shrink: 0;
+  padding: 3px;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity var(--duration-normal);
 }
 
-.row.inactive {
-  color: var(--base500);
+.externalLink:hover {
+  color: var(--text-default);
 }
 
-.row.inactive img {
-  opacity: 0.35;
+@media (hover: hover) {
+  .row:hover .externalLink {
+    opacity: 1;
+  }
 }
 
-.row.active {
-  color: var(--base900);
-  font-weight: 600;
+.row:focus-within .externalLink {
+  opacity: 1;
 }
 
-.row .link {
-  display: none;
-  margin-inline-start: 20px;
+.externalLink:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--border-focus);
+  /* Drawn inside the link, because the table cell clips anything outside it. */
+  outline-offset: -2px;
 }
 
-.row .label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row:hover .link {
-  display: block;
-}
-
-.icon {
-  cursor: pointer;
+@media (pointer: coarse) {
+  .externalLink {
+    opacity: 1;
+  }
 }

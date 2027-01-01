@@ -1,60 +1,118 @@
-import Link from 'next/link';
-import { GridColumn, GridTable } from 'react-basics';
-import { useFormat, useMessages, useTimezone } from '@/components/hooks';
-import Avatar from '@/components/common/Avatar';
-import styles from './SessionsTable.module.css';
-import TypeIcon from '@/components/common/TypeIcon';
+import { DataColumn, DataTable, type DataTableProps, Text } from '@umami/react-zen';
+import { Avatar } from '@/components/common/Avatar';
+import { DateDistance } from '@/components/common/DateDistance';
+import Link from '@/components/common/Link';
+import { TypeIcon } from '@/components/common/TypeIcon';
+import { useFormat, useMessages } from '@/components/hooks';
+import tableStyles from '@/components/metrics/MetricsTable.module.css';
+import { formatLongNumber } from '@/lib/format';
+import { SessionCard, SessionCardSkeleton } from './SessionCard';
 
-export function SessionsTable({ data = [] }: { data: any[]; showDomain?: boolean }) {
-  const { formatTimezoneDate } = useTimezone();
-  const { formatMessage, labels } = useMessages();
+export function SessionsTable({
+  websiteId,
+  getSessionHref,
+  ...props
+}: DataTableProps & { websiteId: string; getSessionHref?: (row: any) => string }) {
+  const { t, labels } = useMessages();
   const { formatValue } = useFormat();
+  const renderHref = (row: any) =>
+    getSessionHref ? getSessionHref(row) : `/websites/${websiteId}/sessions/${row.id}`;
 
   return (
-    <GridTable data={data}>
-      <GridColumn name="id" label={formatMessage(labels.session)} width="100px">
-        {row => (
-          <Link href={`sessions/${row.id}`} className={styles.link}>
-            <Avatar key={row.id} seed={row.id} size={64} />
+    <DataTable
+      {...props}
+      renderCard={(row: any) => (
+        <SessionCard
+          session={row}
+          href={renderHref(row)}
+          scroll={getSessionHref ? false : undefined}
+        />
+      )}
+      renderCardSkeleton={() => <SessionCardSkeleton />}
+    >
+      <DataColumn id="id" label={t(labels.session)} width="80px">
+        {(row: any) => (
+          <Link href={renderHref(row)} scroll={getSessionHref ? false : undefined}>
+            <Avatar seed={row.id} size={32} />
           </Link>
         )}
-      </GridColumn>
-      <GridColumn name="visits" label={formatMessage(labels.visits)} width="100px" />
-      <GridColumn name="views" label={formatMessage(labels.views)} width="100px" />
-      <GridColumn name="country" label={formatMessage(labels.country)}>
-        {row => (
-          <TypeIcon type="country" value={row.country}>
-            {formatValue(row.country, 'country')}
-          </TypeIcon>
+      </DataColumn>
+      <DataColumn id="visits" label={t(labels.visits)} align="end" width="80px">
+        {(row: any) => (
+          <span className={tableStyles.number} title={String(row.visits ?? 0)}>
+            {formatLongNumber(row.visits ?? 0)}
+          </span>
         )}
-      </GridColumn>
-      <GridColumn name="city" label={formatMessage(labels.city)} />
-      <GridColumn name="browser" label={formatMessage(labels.browser)}>
-        {row => (
-          <TypeIcon type="browser" value={row.browser}>
-            {formatValue(row.browser, 'browser')}
-          </TypeIcon>
+      </DataColumn>
+      <DataColumn id="views" label={t(labels.views)} align="end" width="80px">
+        {(row: any) => (
+          <span className={tableStyles.number} title={String(row.views ?? 0)}>
+            {formatLongNumber(row.views ?? 0)}
+          </span>
         )}
-      </GridColumn>
-      <GridColumn name="os" label={formatMessage(labels.os)}>
-        {row => (
-          <TypeIcon type="os" value={row.os}>
-            {formatValue(row.os, 'os')}
-          </TypeIcon>
+      </DataColumn>
+      <DataColumn id="events" label={t(labels.events)} align="end" width="80px">
+        {(row: any) => (
+          <span className={tableStyles.number} title={String(row.events ?? 0)}>
+            {formatLongNumber(row.events ?? 0)}
+          </span>
         )}
-      </GridColumn>
-      <GridColumn name="device" label={formatMessage(labels.device)}>
-        {row => (
-          <TypeIcon type="device" value={row.device}>
-            {formatValue(row.device, 'device')}
-          </TypeIcon>
-        )}
-      </GridColumn>
-      <GridColumn name="lastAt" label={formatMessage(labels.lastSeen)}>
-        {row => formatTimezoneDate(row.createdAt, 'PPPpp')}
-      </GridColumn>
-    </GridTable>
+      </DataColumn>
+      <DataColumn id="location" label={t(labels.location)} width="minmax(180px, 2fr)">
+        {(row: any) => {
+          const location = `${row.city ? `${row.city}, ` : ''}${formatValue(row.country, 'country')}`;
+
+          return (
+            <TypeIcon type="country" value={row.country}>
+              <Text truncate title={location}>
+                {location}
+              </Text>
+            </TypeIcon>
+          );
+        }}
+      </DataColumn>
+      <DataColumn id="browser" label={t(labels.browser)} width="minmax(130px, 1fr)">
+        {(row: any) => {
+          const browser = formatValue(row.browser, 'browser');
+
+          return (
+            <TypeIcon type="browser" value={row.browser}>
+              <Text truncate title={browser}>
+                {browser}
+              </Text>
+            </TypeIcon>
+          );
+        }}
+      </DataColumn>
+      <DataColumn id="os" label={t(labels.os)} width="minmax(120px, 1fr)">
+        {(row: any) => {
+          const os = formatValue(row.os, 'os');
+
+          return (
+            <TypeIcon type="os" value={row.os}>
+              <Text truncate title={os}>
+                {os}
+              </Text>
+            </TypeIcon>
+          );
+        }}
+      </DataColumn>
+      <DataColumn id="device" label={t(labels.device)} width="minmax(110px, 1fr)">
+        {(row: any) => {
+          const device = formatValue(row.device, 'device');
+
+          return (
+            <TypeIcon type="device" value={row.device}>
+              <Text truncate title={device}>
+                {device}
+              </Text>
+            </TypeIcon>
+          );
+        }}
+      </DataColumn>
+      <DataColumn id="lastAt" label={t(labels.lastSeen)} width="160px">
+        {(row: any) => <DateDistance date={new Date(row.createdAt)} />}
+      </DataColumn>
+    </DataTable>
   );
 }
-
-export default SessionsTable;

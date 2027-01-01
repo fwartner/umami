@@ -1,45 +1,30 @@
-.container {
-  position: relative;
-  min-height: 430px;
+.container > [data-slot="table-container"] {
   display: flex;
-  flex-direction: column;
   flex: 1;
+  flex-direction: column;
 }
 
-.actions {
-  display: flex;
-  gap: 20px;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
+.table {
+  flex: 1;
+  align-content: start;
 }
 
-.buttons {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+.withFooter {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .footer {
-  display: flex;
-  justify-content: center;
+  border: 1px solid var(--border-default);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background-color: var(--surface-card);
 }
 
-.search {
-  max-width: 300px;
+.conversions {
+  min-width: 440px;
 }
 
-@media only screen and (max-width: 992px) {
-  .container {
-    min-height: auto;
-  }
-
-  .actions {
-    flex-direction: column;
-  }
-
-  .search {
-    max-width: 100%;
-  }
+.number {
+  font-variant-numeric: tabular-nums;
 }

@@ -1,60 +1,101 @@
-import { useState, Key } from 'react';
-import { Dropdown, Item } from 'react-basics';
-import { useWebsite, useWebsites, useMessages } from '@/components/hooks';
-import Empty from '@/components/common/Empty';
-import styles from './WebsiteSelect.module.css';
+import { type Button, Icon, Row, SearchSelect, Skeleton, Text } from '@umami/react-zen';
+import { type ComponentProps, useState } from 'react';
+import { Empty } from '@/components/common/Empty';
+import {
+  useLoginQuery,
+  useMessages,
+  useUserWebsitesQuery,
+  useWebsiteQuery,
+} from '@/components/hooks';
+import { Globe } from '@/components/icons';
+
+export interface WebsiteSelectProps {
+  websiteId?: string;
+  teamId?: string;
+  includeTeams?: boolean;
+  isCollapsed?: boolean;
+  placeholder?: string;
+  buttonProps?: Omit<ComponentProps<typeof Button>, 'children'>;
+  onChange?: (websiteId: string) => void;
+}
 
 export function WebsiteSelect({
   websiteId,
   teamId,
-  onSelect,
-}: {
-  websiteId?: string;
-  teamId?: string;
-  onSelect?: (key: any) => void;
-}) {
-  const { formatMessage, labels, messages } = useMessages();
+  includeTeams,
+  isCollapsed,
+  placeholder,
+  buttonProps,
+  onChange,
+}: WebsiteSelectProps) {
+  const { t, labels, messages } = useMessages();
+  const {
+    data: website,
+    isLoading: isWebsiteLoading,
+    isFetching: isWebsiteFetching,
+  } = useWebsiteQuery(websiteId);
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<Key>(websiteId);
+  const { user } = useLoginQuery();
+  const { data, isLoading } = useUserWebsitesQuery(
+    { userId: user?.id, teamId },
+    { search, pageSize: 100, includeTeams: includeTeams || undefined },
+  );
+  const listItems: { id: string; name: string }[] = data?.data || [];
 
-  const { data: website } = useWebsite(selectedId as string);
+  const selectedName = websiteId
+    ? (website?.id === websiteId ? website?.name : undefined) ||
+      listItems.find(item => item.id === websiteId)?.name
+    : undefined;
+  const isResolvingSelection =
+    !!websiteId && !selectedName && (isWebsiteLoading || isWebsiteFetching || isLoading);
 
-  const queryResult = useWebsites({ teamId }, { search, pageSize: 5 });
+  const handleChange = (id: string) => {
+    onChange?.(id);
+  };
 
   const renderValue = () => {
-    return website?.name;
-  };
+    if (isCollapsed) {
+      return '';
+    }
 
-  const renderEmpty = () => {
-    return <Empty message={formatMessage(messages.noResultsFound)} />;
-  };
+    const value = selectedName || placeholder || t(labels.selectWebsite);
 
-  const handleSelect = (value: any) => {
-    setSelectedId(value);
-    onSelect?.(value);
-  };
-
-  const handleSearch = (value: string) => {
-    setSearch(value);
+    return (
+      <Row alignItems="center" gap="1.5" minWidth="0">
+        <Icon style={{ flexShrink: 0 }}>
+          <Globe />
+        </Icon>
+        {isResolvingSelection ? (
+          <Skeleton style={{ height: 'var(--space-3_5)', width: 'var(--space-24)' }} />
+        ) : (
+          <Text truncate color={selectedName ? undefined : 'muted'}>
+            {value}
+          </Text>
+        )}
+      </Row>
+    );
   };
 
   return (
-    <Dropdown
-      menuProps={{ className: styles.dropdown }}
-      items={queryResult?.result?.data as any[]}
-      value={selectedId as string}
-      renderValue={renderValue}
-      renderEmpty={renderEmpty}
-      onChange={handleSelect}
-      alignment="end"
-      placeholder={formatMessage(labels.selectWebsite)}
-      allowSearch={true}
-      onSearch={handleSearch}
-      isLoading={queryResult.query.isLoading}
-    >
-      {({ id, name }) => <Item key={id}>{name}</Item>}
-    </Dropdown>
+    <SearchSelect
+      value={websiteId ?? null}
+      items={listItems}
+      filter={null}
+      isLoading={isLoading}
+      onSearch={setSearch}
+      onValueChange={handleChange}
+      renderValue={renderValue()}
+      searchPlaceholder={t(labels.search)}
+      emptyMessage={<Empty message={t(messages.noResultsFound)} />}
+      contentProps={{ style: { width: 280 } }}
+      maxHeight={480}
+      triggerProps={{
+        'aria-label': t(labels.website),
+        ...buttonProps,
+        style: isCollapsed
+          ? { justifyContent: 'start', ...buttonProps?.style }
+          : buttonProps?.style,
+      }}
+    />
   );
 }
-
-export default WebsiteSelect;

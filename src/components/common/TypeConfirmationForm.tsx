@@ -1,12 +1,12 @@
 import {
   Button,
+  DialogFooter,
   Form,
-  FormButtons,
-  FormRow,
-  FormInput,
-  TextField,
-  SubmitButton,
-} from 'react-basics';
+  FormField,
+  FormSubmitButton,
+  TextInput,
+} from '@umami/react-zen';
+import type { ComponentProps } from 'react';
 import { useMessages } from '@/components/hooks';
 
 export function TypeConfirmationForm({
@@ -20,38 +20,39 @@ export function TypeConfirmationForm({
 }: {
   confirmationValue: string;
   buttonLabel?: string;
-  buttonVariant?: 'none' | 'primary' | 'secondary' | 'quiet' | 'danger';
+  buttonVariant?: ComponentProps<typeof Button>['variant'];
   isLoading?: boolean;
   error?: string | Error;
   onConfirm?: () => void;
   onClose?: () => void;
 }) {
-  const { formatMessage, labels, messages } = useMessages();
-
+  const { t, labels, messages, getErrorMessage } = useMessages();
   if (!confirmationValue) {
     return null;
   }
 
   return (
-    <Form onSubmit={onConfirm} error={error}>
+    <Form onSubmit={onConfirm} error={getErrorMessage(error)}>
       <p>
-        {formatMessage(messages.actionConfirmation, {
-          confirmation: <b key={messages.actionConfirmation.id}>{confirmationValue}</b>,
+        {t(messages.actionConfirmation, {
+          confirmation: confirmationValue,
         })}
       </p>
-      <FormRow label={formatMessage(labels.confirm)}>
-        <FormInput name="confirm" rules={{ validate: value => value === confirmationValue }}>
-          <TextField autoComplete="off" />
-        </FormInput>
-      </FormRow>
-      <FormButtons flex>
-        <SubmitButton isLoading={isLoading} variant={buttonVariant}>
-          {buttonLabel || formatMessage(labels.ok)}
-        </SubmitButton>
-        <Button onClick={onClose}>{formatMessage(labels.cancel)}</Button>
-      </FormButtons>
+      <FormField
+        label={t(labels.confirm)}
+        name="confirm"
+        rules={{ validate: value => value === confirmationValue }}
+      >
+        <TextInput autoComplete="off" />
+      </FormField>
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose}>
+          {t(labels.cancel)}
+        </Button>
+        <FormSubmitButton loading={isLoading} variant={buttonVariant}>
+          {buttonLabel || t(labels.ok)}
+        </FormSubmitButton>
+      </DialogFooter>
     </Form>
   );
 }
-
-export default TypeConfirmationForm;
